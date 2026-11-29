@@ -1,11 +1,11 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Port of RecordingsView: Material Components workspace metrics (dp == pt).
 struct WorkspaceView: View {
     @ObservedObject var model: WorkspaceModel
     var account: () -> Void
     @State private var showImporter = false
-    @State private var storageInfo = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -17,69 +17,43 @@ struct WorkspaceView: View {
             }
             dock
         }
-        .background(Theme.bg)
+        .background(Theme.bg.ignoresSafeArea())
         .preferredColorScheme(.light)
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.audio]) { model.importAudio($0) }
-        .alert(item: $model.alert) { Alert(title: Text($0.title), message: Text($0.message), dismissButton: .default(Text("Понятно"))) }
-        .confirmationDialog("Модели готовы", isPresented: $model.modelsMenu, titleVisibility: .visible) {
-            Button("О моделях") { model.aboutModels() }
-            Button("Проверить файлы") { model.verifyModels() }
-            Button("Лицензии") { model.showLicenses() }
-            Button("Закрыть", role: .cancel) { }
-        }
-        .alert("Включить расшифровку", isPresented: $model.downloadOffer) {
-            Button(model.remainingModelBytes < model.totalModelBytes ? "Продолжить загрузку"
-                   : "Скачать · " + SpeechModels.mb(model.totalModelBytes)) { model.downloadModels() }
-            Button("Лицензии") { model.showLicenses() }
-            Button("Позже", role: .cancel) { }
-        } message: {
-            Text("Русская речь и спикеры — на устройстве. Аудио не отправляется.\n\nСкачать: \(SpeechModels.mb(model.remainingModelBytes)). Дополнительно нужно 101 МБ свободного места.\nЗагрузка с Hugging Face; прерванную можно продолжить.")
-        }
-        .alert("Локальный режим", isPresented: $storageInfo) {
-            Button("Понятно", role: .cancel) { }
-        } message: {
-            Text("Вход в аккаунт не требуется. Записи хранятся только на этом устройстве, отдельно от аккаунтов, и не отправляются на сервер. Интернет нужен для скачивания моделей. Удаление приложения удалит эти записи.")
-        }
-        .sheet(isPresented: Binding(get: { model.licenses != nil }, set: { if !$0 { model.licenses = nil } })) {
-            NavigationStack {
-                ScrollView { Text(model.licenses ?? "").font(.system(size: 13)).textSelection(.enabled).padding(20) }
-                    .navigationTitle("Лицензии моделей и runtime").navigationBarTitleDisplayMode(.inline)
-                    .toolbar { Button("Понятно") { model.licenses = nil } }
-            }
-        }
-        .overlay { if let progress = model.progress { ProgressOverlay(progress: progress, cancel: model.cancelJob) } }
+        .materialDialog($model.dialog)
+        .overlay { if let progress = model.progress { ProgressDialog(progress: progress, cancel: model.cancelJob) } }
     }
 
     private var home: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("VoiceSpace").font(.system(size: 16)).foregroundStyle(Theme.ink)
+            HStack(spacing: 0) {
+                Text("VoiceSpace").font(Theme.sans(16)).foregroundStyle(Theme.ink)
                 Spacer()
                 Menu {
                     Button("Модели") { model.models() }
                     if model.localMode {
-                        Button("О хранении записей") { storageInfo = true }
+                        Button("О хранении записей") { model.storageInfo() }
                         Button("Войти в аккаунт", action: account)
                     } else {
                         Button("Аккаунт", action: account)
                     }
                 } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 18)).foregroundStyle(Theme.ink)
+                    VStack(spacing: 3) { ForEach(0..<3, id: \.self) { _ in Circle().fill(Theme.ink).frame(width: 4, height: 4) } }
                         .frame(width: 48, height: 48).contentShape(Rectangle())
                 }
-                .accessibilityLabel("Меню")
+                .accessibilityLabel("Ещё")
                 .disabled(model.recording)
             }
-            .padding(.leading, 20).padding(.trailing, 8).frame(minHeight: 48)
+            .padding(.leading, 16).padding(.trailing, 8).frame(height: 56)
             Divider1()
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("Мои записи").font(.system(size: 28)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
-                    Text(model.localMode ? "На этом устройстве" : model.displayName)
-                        .font(.system(size: 14)).foregroundStyle(Theme.muted).padding(.top, 8)
+                    MText("Мои записи", 28).accessibilityAddTraits(.isHeader)
+                    MText(model.localMode ? "На этом устройстве" : model.displayName, 14, Theme.muted).padding(.top, 8)
                     if !model.modelsReady { modelCard.padding(.top, 24) }
-                    if model.recording { recordingPanel.padding(.top, 16) }
-                    list.padding(.top, 16)
+                    Color.clear.frame(height: 16)
+                    if model.recording { recordingPanel }
+                    list
                 }
                 .padding(.horizontal, 24).padding(.top, 32).padding(.bottom, 24)
             }
@@ -87,48 +61,44 @@ struct WorkspaceView: View {
     }
 
     private var modelCard: some View {
-        let layout = typeSize >= .accessibility1 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                                                 : AnyLayout(HStackLayout(spacing: 8))
+        let large = typeSize >= .accessibility1
+        let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
         return layout {
-            modelCopy.frame(maxWidth: .infinity, alignment: .leading)
-            modelAction
+            VStack(alignment: .leading, spacing: 4) {
+                MText("Аудио → текст", 14, medium: true)
+                MText(model.modelStatus.isEmpty ? "Скачайте модели один раз, чтобы расшифровывать разговоры на устройстве" : model.modelStatus,
+                      13, Theme.muted)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button { model.models() } label: {
+                Text("Загрузить").font(Theme.sans(13))
+                    .foregroundStyle(model.busy || model.recording ? Theme.disabled : Theme.accent)
+                    .padding(12).frame(minHeight: 48).contentShape(Rectangle())
+            }
+            .buttonStyle(RippleStyle(radius: 12))
+            .disabled(model.busy || model.recording)
+            .accessibilityLabel("Загрузить модели. " + model.modelStatus)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.leading, 16).padding(.trailing, 12).padding(.vertical, 12)
         .background(RoundedRectangle(cornerRadius: 12).fill(Theme.surface))
     }
 
-    private var modelCopy: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Аудио → текст").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.ink)
-            Text(model.modelStatus.isEmpty ? "Скачайте модели один раз, чтобы расшифровывать разговоры на устройстве" : model.modelStatus)
-                .font(.system(size: 13)).foregroundStyle(Theme.muted)
-        }
-        .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private var modelAction: some View {
-        Button("Загрузить") { model.models() }
-            .font(.system(size: 13)).foregroundStyle(Theme.ink).frame(minHeight: 48).padding(.horizontal, 12)
-            .disabled(model.busy || model.recording)
-            .accessibilityLabel("Загрузить модели. " + model.modelStatus)
-    }
-
     private var recordingPanel: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Идёт запись").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.recording)
-            Text(Format.time(model.elapsedMs)).font(.system(size: 40).monospacedDigit()).foregroundStyle(Theme.ink).padding(.top, 12)
+            MText("Идёт запись", 14, Theme.recording, medium: true)
+            Text(Format.time(model.elapsedMs)).font(Theme.sans(40).monospacedDigit()).foregroundStyle(Theme.ink).padding(.top, 12)
             // No generated animation: every filled pixel represents the real microphone amplitude.
             GeometryReader { proxy in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Theme.border)
-                    Capsule().fill(Theme.ink).frame(width: proxy.size.width * CGFloat(max(0, min(1, model.amplitude))))
+                    RoundedRectangle(cornerRadius: 3).fill(Theme.border)
+                    RoundedRectangle(cornerRadius: 3).fill(Theme.ink)
+                        .frame(width: proxy.size.width * CGFloat(max(0, min(1, model.amplitude))))
                 }
+                .frame(height: 6).frame(maxHeight: .infinity)
             }
-            .frame(height: 6).padding(.vertical, 9).padding(.top, 16).accessibilityHidden(true)
-            Text("Нажмите «Сохранить», чтобы завершить запись").font(.system(size: 14)).foregroundStyle(Theme.muted).padding(.top, 8)
-            Text("При выходе с экрана запись остановится. Запись — до 1 часа, расшифровка — до 10 минут")
-                .font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.top, 8)
+            .frame(height: 24).padding(.top, 16).accessibilityHidden(true)
+            MText("Нажмите «Сохранить», чтобы завершить запись", 14, Theme.muted).padding(.top, 8)
+            MText("При выходе с экрана запись остановится. Запись — до 1 часа, расшифровка — до 10 минут", 13, Theme.muted).padding(.top, 8)
         }
         .padding(.bottom, 24)
     }
@@ -136,17 +106,17 @@ struct WorkspaceView: View {
     @ViewBuilder private var list: some View {
         if model.entries.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
-                Text("Пока нет записей").font(.system(size: 24)).foregroundStyle(Theme.ink)
-                Text("Сохраните разговор, к которому захочется вернуться").font(.system(size: 16)).foregroundStyle(Theme.muted).padding(.top, 12)
+                MText("Пока нет записей", 24)
+                MText("Сохраните разговор, к которому захочется вернуться", 16, Theme.muted).padding(.top, 12)
                 Divider1().padding(.top, 24)
-                Text("Записать").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.ink).padding(.top, 16)
-                Text("Начните с микрофона внизу экрана").font(.system(size: 14)).foregroundStyle(Theme.muted).padding(.top, 4)
-                Text("Импортировать аудио").font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.ink).padding(.top, 20)
-                Text("Выберите готовый файл — до 1 часа и 256 МБ").font(.system(size: 14)).foregroundStyle(Theme.muted).padding(.top, 4)
+                MText("Записать", 14, medium: true).padding(.top, 16)
+                MText("Начните с микрофона внизу экрана", 14, Theme.muted).padding(.top, 4)
+                MText("Импортировать аудио", 14, medium: true).padding(.top, 20)
+                MText("Выберите готовый файл — до 1 часа и 256 МБ", 14, Theme.muted).padding(.top, 4)
             }
-            .padding(.top, 16).padding(.bottom, 40)
+            .padding(.top, 32).padding(.bottom, 40)
         } else {
-            Text("Все записи · \(model.entries.count)").font(.system(size: 12)).foregroundStyle(Theme.muted).padding(.bottom, 12)
+            MText("Все записи · \(model.entries.count)", 12, Theme.muted).padding(.bottom, 12)
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(model.entries) { entry in
                     row(entry)
@@ -160,18 +130,17 @@ struct WorkspaceView: View {
         let metadata = Format.time(entry.durationMs) + " · " + Format.date(entry.createdAt)
         let speakers = entry.actualSpeakerCount
         let status = entry.statusText + (speakers > 0 ? " · Спикеров: ≈\(speakers)" : "")
-        return Button { model.open(entry.id) } label: {
+        return Button { if !model.recording && !model.busy { model.open(entry.id) } } label: {
             VStack(alignment: .leading, spacing: 0) {
-                Text(entry.displayTitle).font(.system(size: 18, weight: .medium)).foregroundStyle(Theme.ink).multilineTextAlignment(.leading)
-                Text(metadata).font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.top, 8)
-                Text(status).font(.system(size: 12)).foregroundStyle(Theme.muted).padding(.top, 4)
+                MText(entry.displayTitle, 18, medium: true)
+                MText(metadata, 13, Theme.muted).padding(.top, 8)
+                MText(status, 12, Theme.muted).padding(.top, 4)
             }
             .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
             .padding(.vertical, 20)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .disabled(model.recording || model.busy)
+        .buttonStyle(RippleStyle())
         .accessibilityLabel("\(entry.displayTitle). \(metadata). \(status). Открыть запись")
     }
 
@@ -179,20 +148,17 @@ struct WorkspaceView: View {
     private var dock: some View {
         VStack(spacing: 0) {
             Divider1()
-            HStack(alignment: .bottom) {
-                dockSlot(icon: "list.bullet", label: "Записи", description: "Список записей", size: 48,
-                         fill: model.transcript == nil ? Theme.selected : Theme.bg, foreground: Theme.ink) { model.leaveTranscript() }
-                    .disabled(model.busy)
-                dockSlot(icon: model.recording ? "stop.fill" : "mic", label: model.recording ? "Сохранить" : "Записать",
-                         description: model.recording ? "Остановить запись" : "Начать запись", size: 56,
-                         fill: model.busy ? Theme.border : Theme.ink, foreground: Theme.bg) {
+            HStack(alignment: .center, spacing: 0) {
+                dockSlot(icon: .list, label: "Записи", description: "Список записей", size: 48, radius: 16,
+                         fill: model.transcript == nil ? Theme.selected : Theme.bg, tint: Theme.ink, enabled: !model.busy) { model.leaveTranscript() }
+                dockSlot(icon: model.recording ? .stop : .mic, label: model.recording ? "Сохранить" : "Записать",
+                         description: model.recording ? "Остановить запись" : "Начать запись", size: 56, radius: 28,
+                         fill: Theme.ink, tint: Theme.bg, enabled: !model.busy) {
                     if model.transcript != nil { model.leaveTranscript() }
                     model.record()
                 }
-                .disabled(model.busy)
-                dockSlot(icon: "square.and.arrow.down", label: "Импорт", description: "Импортировать аудио", size: 48,
-                         fill: Theme.bg, foreground: Theme.ink) { showImporter = true }
-                    .disabled(model.recording || model.busy)
+                dockSlot(icon: .importAudio, label: "Импорт", description: "Импортировать аудио", size: 48, radius: 16,
+                         fill: Theme.bg, tint: Theme.ink, enabled: !model.recording && !model.busy) { showImporter = true }
                     .opacity(model.recording || model.busy ? 0.45 : 1)
             }
             .padding(.horizontal, 24).padding(.vertical, 12)
@@ -200,48 +166,84 @@ struct WorkspaceView: View {
         .background(Theme.bg)
     }
 
-    private func dockSlot(icon: String, label: String, description: String, size: CGFloat, fill: Color, foreground: Color,
-                          action: @escaping () -> Void) -> some View {
+    private func dockSlot(icon: AppIcon, label: String, description: String, size: CGFloat, radius: CGFloat,
+                          fill: Color, tint: Color, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: icon).font(.system(size: 22, weight: .regular)).foregroundStyle(foreground)
+            VStack(spacing: 0) {
+                IconView(icon: icon, size: 24, color: enabled ? tint : Theme.disabled)
                     .frame(width: size, height: size)
-                    .background(RoundedRectangle(cornerRadius: size == 56 ? 28 : 16).fill(fill))
-                Text(label).font(.system(size: 12)).foregroundStyle(Theme.muted)
+                    .background(RoundedRectangle(cornerRadius: radius).fill(enabled ? fill : Theme.ink.opacity(0.12)))
+                Text(label).font(Theme.sans(12)).foregroundStyle(Theme.muted).padding(.top, 4)
             }
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(!enabled)
         .accessibilityLabel(description)
     }
 }
 
-private struct ProgressOverlay: View {
+/// Port of the Android progress dialog: title, 6dp bar, status text and a cancel button.
+private struct ProgressDialog: View {
     let progress: WorkspaceProgress
     let cancel: () -> Void
 
     var body: some View {
         ZStack {
             Color.black.opacity(0.32).ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 16) {
-                Text(progress.title).font(.system(size: 20)).foregroundStyle(Theme.ink)
-                if let fraction = progress.fraction, !progress.cancelling {
-                    ProgressView(value: fraction).tint(Theme.ink)
-                } else {
-                    ProgressView().progressViewStyle(.linear).tint(Theme.ink)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(progress.title).font(Theme.sans(24)).foregroundStyle(Theme.ink)
+                    .padding(.horizontal, 24).padding(.top, 24).padding(.bottom, 16)
+                VStack(alignment: .leading, spacing: 12) {
+                    Group {
+                        if let fraction = progress.fraction, !progress.cancelling {
+                            GeometryReader { proxy in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(Theme.ink.opacity(0.12))
+                                    Capsule().fill(Theme.accent).frame(width: proxy.size.width * fraction)
+                                }
+                            }
+                        } else {
+                            IndeterminateBar()
+                        }
+                    }
+                    .frame(height: 6)
+                    Text(progress.text).font(Theme.sans(14)).foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.updatesFrequently)
                 }
-                Text(progress.text).font(.system(size: 14)).foregroundStyle(Theme.muted)
-                    .accessibilityAddTraits(.updatesFrequently)
+                .padding(24)
                 HStack {
                     Spacer()
-                    Button("Отменить", action: cancel).disabled(progress.cancelling).foregroundStyle(Theme.ink).frame(minHeight: 44)
+                    Button(action: cancel) {
+                        Text("Отменить").font(Theme.sans(14, medium: true))
+                            .foregroundStyle(progress.cancelling ? Theme.ink.opacity(0.38) : Theme.ink)
+                            .padding(.horizontal, 12).frame(minHeight: 40).contentShape(Rectangle())
+                    }
+                    .buttonStyle(RippleStyle(radius: 20))
+                    .disabled(progress.cancelling)
                 }
+                .padding(.horizontal, 24).padding(.bottom, 24)
             }
-            .padding(24)
-            .background(RoundedRectangle(cornerRadius: 28).fill(Theme.bg))
-            .padding(.horizontal, 28)
+            .frame(minWidth: 280, maxWidth: 560)
+            .background(RoundedRectangle(cornerRadius: 28).fill(Theme.dialog))
+            .padding(.horizontal, 24)
         }
         .accessibilityAddTraits(.isModal)
+    }
+}
+
+private struct IndeterminateBar: View {
+    @State private var phase: CGFloat = -0.4
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.ink.opacity(0.12))
+                Capsule().fill(Theme.accent).frame(width: proxy.size.width * 0.4).offset(x: proxy.size.width * phase)
+            }
+            .clipShape(Capsule())
+        }
+        .onAppear { withAnimation(.linear(duration: 1.4).repeatForever(autoreverses: false)) { phase = 1 } }
     }
 }

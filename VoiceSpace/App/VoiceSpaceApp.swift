@@ -16,7 +16,6 @@ struct RootView: View {
     @State private var screen: Screen = .local
     @State private var workspace: WorkspaceModel?
     @State private var failure: String?
-    @State private var confirmLogout = false
     @AppStorage("onboarding.complete") private var onboardingComplete = false
     @Environment(\.scenePhase) private var scenePhase
 
@@ -63,10 +62,6 @@ struct RootView: View {
         .onOpenURL { url in
             if url.scheme == "voicespace", url.host == "auth", screen == .login { auth.restore() }
         }
-        .alert("Выйти из аккаунта?", isPresented: $confirmLogout) {
-            Button("Выйти", role: .destructive) { auth.logout() }
-            Button("Отмена", role: .cancel) { }
-        } message: { Text("Записи останутся на этом устройстве и будут доступны после входа в тот же аккаунт.") }
     }
 
     private func openWorkspace() {
@@ -92,11 +87,15 @@ struct RootView: View {
     private func accountAction() {
         guard let workspace else { return }
         if workspace.working || workspace.importing {
-            workspace.alert = WorkspaceAlert(title: "Идёт обработка", message: "Дождитесь завершения или отмените текущую операцию.")
+            workspace.message("Идёт обработка", "Дождитесь завершения или отмените текущую операцию.")
             return
         }
         workspace.sceneBackgrounded()
         if workspace.localMode { screen = onboardingComplete ? .login : .onboarding }
-        else { confirmLogout = true }
+        else {
+            workspace.dialog = MDialog(title: "Выйти из аккаунта?",
+                                       message: "Записи останутся на этом устройстве и будут доступны после входа в тот же аккаунт.",
+                                       buttons: [DialogAction(title: "Отмена"), DialogAction(title: "Выйти") { auth.logout() }])
+        }
     }
 }

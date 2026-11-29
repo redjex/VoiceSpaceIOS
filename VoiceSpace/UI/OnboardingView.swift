@@ -23,36 +23,43 @@ struct OnboardingView: View {
             Theme.charcoal.ignoresSafeArea()
             AuroraBackground().opacity(0.16)
             VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    Image("VoiceMark").resizable().frame(width: 40, height: 40).accessibilityHidden(true)
-                    Text("VoiceSpace").font(Theme.matter(18)).foregroundStyle(Theme.light)
-                    Spacer()
-                    Button("Пропустить", action: finish).buttonStyle(QuietButtonStyle())
-                }
-                ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Spacer(minLength: 20)
-                        Image(Self.art[page]).resizable().scaledToFit().saturation(0)
-                            .frame(width: large ? 144 : 264, height: large ? 144 : 264)
-                            .frame(maxWidth: .infinity, minHeight: large ? 160 : 280)
-                            .padding(.bottom, 24)
-                            .accessibilityHidden(true)
-                        Text(Self.titles[page]).font(Theme.matter(28, relativeTo: .largeTitle)).tracking(-1)
-                            .foregroundStyle(Theme.light).accessibilityAddTraits(.isHeader).padding(.bottom, 16)
-                        Text(Self.copy[page]).font(Theme.matter(15, medium: false)).lineSpacing(5)
-                            .foregroundStyle(Color(hex: 0xB9BDC5)).frame(minHeight: 64, alignment: .top)
+                HStack(spacing: 0) {
+                    if large {
+                        Image("VoiceMark").resizable().scaledToFit().frame(height: 32).frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityLabel("VoiceSpace")
+                    } else {
+                        Image("VoiceMark").resizable().frame(width: 40, height: 40).padding(.trailing, 10).accessibilityHidden(true)
+                        Text("VoiceSpace").font(Theme.matter(18)).foregroundStyle(Theme.light)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .padding(.vertical, 12)
-                    .offset(x: offset)
-                    .opacity(opacity)
+                    Button("Пропустить", action: finish).buttonStyle(QuietButtonStyle(horizontalPadding: 16))
                 }
-                .contentShape(Rectangle())
-                // Swipe is supplementary: every action is also a labelled native button.
-                .gesture(DragGesture(minimumDistance: 20).onEnded { value in
-                    let dx = value.translation.width
-                    if abs(dx) > 56 && abs(dx) > abs(value.translation.height) { show(max(0, min(2, page + (dx < 0 ? 1 : -1)))) }
-                })
-                HStack {
+                GeometryReader { viewport in
+                    ScrollView(showsIndicators: false) {
+                        WeightedVStack(minHeight: viewport.size.height - 32) {
+                            Image(Self.art[page]).resizable().scaledToFit().saturation(0)
+                                .frame(width: large ? 144 : 264, height: large ? 144 : 264)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .contentShape(Rectangle())
+                                .gesture(swipe)
+                                .accessibilityHidden(true)
+                                .layoutWeight(1, minimum: large ? 160 : 280)
+                            Color.clear.frame(height: 24)
+                            Text(Self.titles[page]).font(Theme.matter(28)).tracking(-0.98)
+                                .foregroundStyle(Theme.light).accessibilityAddTraits(.isHeader)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Color.clear.frame(height: 16)
+                            Text(Self.copy[page]).font(Theme.matter(15, medium: false)).lineSpacing(5)
+                                .foregroundStyle(Color(hex: 0xB9BDC5))
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, minHeight: 64, alignment: .topLeading)
+                        }
+                        .padding(.top, 20).padding(.bottom, 12)
+                        .offset(x: offset)
+                        .opacity(opacity)
+                    }
+                }
+                HStack(spacing: 0) {
                     Button("Назад") { show(page - 1) }.buttonStyle(QuietButtonStyle())
                         .frame(maxWidth: .infinity, alignment: .leading).opacity(page == 0 ? 0 : 1).disabled(page == 0)
                     HStack(spacing: 6) {
@@ -75,6 +82,14 @@ struct OnboardingView: View {
         .preferredColorScheme(.dark)
     }
 
+    // Swipe is supplementary: every action is also a labelled native button.
+    private var swipe: some Gesture {
+        DragGesture(minimumDistance: 20).onEnded { value in
+            let dx = value.translation.width
+            if abs(dx) > 56 && abs(dx) > abs(value.translation.height) { show(max(0, min(2, page + (dx < 0 ? 1 : -1)))) }
+        }
+    }
+
     private func show(_ index: Int) {
         guard index != page, (0...2).contains(index) else { return }
         page = index
@@ -86,9 +101,11 @@ struct OnboardingView: View {
 
 struct QuietButtonStyle: ButtonStyle {
     var color = Color(hex: 0xCBCED4)
+    var horizontalPadding: CGFloat = 0
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(Theme.matter(14)).foregroundStyle(color)
+            .padding(.horizontal, horizontalPadding).padding(.vertical, 14)
             .frame(minHeight: 52).contentShape(Rectangle())
-            .opacity(configuration.isPressed ? 0.6 : 1)
+            .background(RoundedRectangle(cornerRadius: 4).fill(configuration.isPressed ? Color(hex: 0x80BFF0).opacity(0.2) : .clear))
     }
 }

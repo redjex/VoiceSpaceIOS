@@ -2,12 +2,6 @@ import AVFoundation
 import SwiftUI
 import UIKit
 
-struct WorkspaceAlert: Identifiable {
-    let id = UUID()
-    let title: String
-    let message: String
-}
-
 struct WorkspaceProgress {
     var title: String
     var text: String
@@ -33,11 +27,8 @@ final class WorkspaceModel: NSObject, ObservableObject {
     @Published private(set) var modelStatus = ""
     @Published private(set) var playingId: String?
     @Published var transcriptId: String?
-    @Published var alert: WorkspaceAlert?
+    @Published var dialog: MDialog?
     @Published var progress: WorkspaceProgress?
-    @Published var modelsMenu = false
-    @Published var downloadOffer = false
-    @Published var licenses: String?
     @Published var importing = false
 
     private let store: RecordingStore
@@ -63,15 +54,15 @@ final class WorkspaceModel: NSObject, ObservableObject {
 
     var transcript: Recording? { entries.first { $0.id == transcriptId } }
     var working: Bool { progress != nil }
-    var remainingModelBytes: Int64 { speechModels.remainingBytes }
-    var totalModelBytes: Int64 { speechModels.totalBytes }
 
     private func refreshModels() {
         modelsReady = speechModels.ready
         modelStatus = speechModels.storageSummary
     }
 
-    private func message(_ title: String, _ text: String) { alert = WorkspaceAlert(title: title, message: text) }
+    func message(_ title: String, _ text: String) {
+        dialog = MDialog(title: title, message: text, buttons: [DialogAction(title: "Понятно")])
+    }
 
     // MARK: Recording
 
@@ -280,9 +271,25 @@ final class WorkspaceModel: NSObject, ObservableObject {
     // MARK: Models
 
     func models() {
-        if speechModels.ready { modelsMenu = true; return }
+        if speechModels.ready {
+            dialog = MDialog(title: "Модели готовы", items: [
+                DialogAction(title: "О моделях") { self.aboutModels() },
+                DialogAction(title: "Проверить файлы") { self.verifyModels() },
+                DialogAction(title: "Лицензии") { self.showLicenses() },
+            ], buttons: [DialogAction(title: "Закрыть")])
+            return
+        }
         guard !working, !importing, recorder == nil else { return }
-        downloadOffer = true
+        let remaining = speechModels.remainingBytes, total = speechModels.totalBytes
+        dialog = MDialog(title: "Включить расшифровку",
+                         message: "Русская речь и спикеры — на устройстве. Аудио не отправляется.\n\nСкачать: \(SpeechModels.mb(remaining)). Дополнительно нужно 101 МБ свободного места.\nЗагрузка с Hugging Face; прерванную можно продолжить.",
+                         neutral: DialogAction(title: "Лицензии") { self.showLicenses() },
+                         buttons: [DialogAction(title: "Позже"),
+                                   DialogAction(title: remaining < total ? "Продолжить загрузку" : "Скачать · " + SpeechModels.mb(total)) { self.downloadModels() }])
+    }
+
+    func storageInfo() {
+        message("Локальный режим", "Вход в аккаунт не требуется. Записи хранятся только на этом устройстве, отдельно от аккаунтов, и не отправляются на сервер. Интернет нужен для скачивания моделей. Удаление приложения удалит эти записи.")
     }
 
     func aboutModels() {
@@ -327,12 +334,11 @@ final class WorkspaceModel: NSObject, ObservableObject {
 
     func showLicenses() {
         let names = ["gigaam-MIT", "nemotron-OpenMDW-1.1", "onnxruntime-MIT", "Apache-2.0"]
-        let text = names.compactMap { name in
+        let texts = names.compactMap { name in
             Bundle.main.url(forResource: name, withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) }
-        }.joined(separator: "\n\n")
-        licenses = text.isEmpty
-            ? "GigaAM: MIT · github.com/salute-developers/GigaAM\nNemotron: OpenMDW-1.1 · openmdw.ai/license/1-1/\nONNX Runtime: MIT · github.com/microsoft/onnxruntime"
-            : text
+        }
+        if texts.count == names.count { message("Лицензии моделей и runtime", texts.joined(separator: "\n\n")) }
+        else { message("Лицензии", "GigaAM: MIT · github.com/salute-developers/GigaAM\nNemotron: OpenMDW-1.1 · openmdw.ai/license/1-1/\nONNX Runtime: MIT · github.com/microsoft/onnxruntime") }
     }
 
     // MARK: Progress

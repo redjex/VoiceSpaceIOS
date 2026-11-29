@@ -19,9 +19,35 @@ enum Theme {
     static let error = Color(hex: 0xB3261E)
     static let light = Color(hex: 0xF3F3F3)
     static let focus = Color(hex: 0x8FC9F8)
+    static let accent = Color(hex: 0x202124)
+    /// Material 3 baseline surfaceContainerHigh (not overridden by the Android theme).
+    static let dialog = Color(hex: 0xECE6F0)
+    static let disabled = Color(hex: 0x737373)
+
+    /// Android "sans-serif" / "sans-serif-medium" (Roboto).
+    static func sans(_ size: CGFloat, medium: Bool = false) -> Font {
+        .custom(medium ? "Roboto-Medium" : "Roboto-Regular", size: size, relativeTo: .body)
+    }
 
     static func matter(_ size: CGFloat, medium: Bool = true, relativeTo style: Font.TextStyle = .body) -> Font {
         .custom(medium ? "Matter-Medium" : "Matter-Regular", size: size, relativeTo: style)
+    }
+}
+
+/// Android TextView metrics: setLineSpacing(dp(3), 1.05f), includeFontPadding=false.
+struct MText: View {
+    let value: String
+    var size: CGFloat
+    var color = Theme.ink
+    var medium = false
+    init(_ value: String, _ size: CGFloat, _ color: Color = Theme.ink, medium: Bool = false) {
+        self.value = value; self.size = size; self.color = color; self.medium = medium
+    }
+    var body: some View {
+        Text(value).font(Theme.sans(size, medium: medium)).foregroundStyle(color)
+            .lineSpacing(3 + size * 0.06)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -34,13 +60,13 @@ struct PrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 15))
+            .font(Theme.sans(13))
             .frame(maxWidth: .infinity, minHeight: 48)
             .padding(.horizontal, 12)
-            .foregroundStyle(enabled ? (primary ? Theme.bg : Theme.ink) : Color(hex: 0x737373))
-            .background(RoundedRectangle(cornerRadius: 12).fill(primary ? (enabled ? Theme.ink : Theme.border) : Theme.bg))
+            .foregroundStyle(enabled ? (primary ? Theme.bg : Theme.ink) : Theme.disabled)
+            .background(RoundedRectangle(cornerRadius: 12).fill(primary ? (enabled ? Theme.ink : Theme.ink.opacity(0.12)) : Theme.bg))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(primary ? .clear : Theme.border, lineWidth: 1))
-            .opacity(configuration.isPressed ? 0.8 : 1)
+            .overlay(RoundedRectangle(cornerRadius: 12).fill(configuration.isPressed ? (primary ? Color.white.opacity(0.2) : Color.black.opacity(0.08)) : .clear))
             .contentShape(Rectangle())
     }
 }

@@ -46,6 +46,8 @@
 	<array>
 		<string>matter_medium.ttf</string>
 		<string>matter_regular.ttf</string>
+		<string>Roboto-Regular.ttf</string>
+		<string>Roboto-Medium.ttf</string>
 	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>

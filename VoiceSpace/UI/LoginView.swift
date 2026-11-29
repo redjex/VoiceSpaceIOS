@@ -9,51 +9,52 @@ struct LoginView: View {
     var body: some View {
         ZStack {
             AuroraBackground()
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: 0) {
-                    Spacer(minLength: 28).frame(maxHeight: .infinity).layoutPriority(-1)
-                    VStack(spacing: 20) {
-                        Image("VoiceMark").resizable().frame(width: 72, height: 72).accessibilityHidden(true)
-                        Text("VoiceSpace").font(Theme.matter(28, relativeTo: .largeTitle)).tracking(-0.7)
-                            .foregroundStyle(Theme.light).accessibilityAddTraits(.isHeader)
+            GeometryReader { viewport in
+                ScrollView(showsIndicators: false) {
+                    WeightedVStack(minHeight: viewport.size.height - 48) {
+                        Color.clear.layoutWeight(1.15, minimum: 28)
+                        VStack(spacing: 0) {
+                            Image("VoiceMark").resizable().frame(width: 72, height: 72).accessibilityHidden(true)
+                            Color.clear.frame(height: 20)
+                            Text("VoiceSpace").font(Theme.matter(28)).tracking(-0.7)
+                                .foregroundStyle(Theme.light).accessibilityAddTraits(.isHeader)
+                        }
+                        .frame(maxWidth: .infinity)
+                        Color.clear.layoutWeight(0.85, minimum: 28)
+                        VStack(spacing: 12) {
+                            provider(google: true)
+                            provider(google: false)
+                            Button("Продолжить без аккаунта", action: continueLocally).buttonStyle(LegacyButtonStyle())
+                        }
+                        .frame(maxWidth: 360)
+                        .frame(maxWidth: .infinity)
+                        Color.clear.layoutWeight(0.45, minimum: 28)
                     }
-                    Spacer(minLength: 28).frame(maxHeight: 220)
-                    VStack(spacing: 12) {
-                        provider(google: true)
-                        provider(google: false)
-                        Button("Продолжить без аккаунта", action: continueLocally)
-                            .font(Theme.matter(15)).foregroundStyle(Color(hex: 0xCBCED4))
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                    }
-                    .frame(maxWidth: 360)
-                    Spacer(minLength: 28).frame(maxHeight: 120)
+                    .padding(.horizontal, 28).padding(.vertical, 24)
                 }
-                .padding(.horizontal, 28).padding(.vertical, 24)
-                .containerRelativeFrame(.vertical, alignment: .center) { length, _ in length }
             }
         }
         .preferredColorScheme(.dark)
-        .alert("Подтверждение входа", isPresented: .constant(auth.waiting)) {
-            Button("Отменить", role: .cancel) { auth.cancel() }
-        } message: { Text("Завершите вход в браузере и вернитесь в VoiceSpace.") }
-        .alert(alertTitle, isPresented: Binding(get: { auth.error != nil }, set: { if !$0 { auth.error = nil } })) {
-            if auth.error == "provider_not_configured" {
-                Button("Понятно", role: .cancel) { }
-            } else {
-                Button("Повторить") { auth.begin(selectedGoogle ? "google" : "telegram") }
-                Button("Закрыть", role: .cancel) { }
-            }
-        } message: {
-            if let code = auth.error {
-                Text(code == "provider_not_configured"
-                     ? (selectedGoogle ? "Вход через Google ещё не настроен: нужны Client ID и настройки провайдера на сервере. Сейчас вход не выполняется."
-                                       : "Вход через Telegram ещё не настроен: нужны настройки Login в BotFather и Client ID на сервере. Сейчас вход не выполняется.")
-                     : AuthController.message(code))
+        .overlay {
+            if auth.waiting {
+                LegacyDialog(title: "Подтверждение входа", message: "Завершите вход в браузере и вернитесь в VoiceSpace.",
+                             buttons: [("Отменить", { auth.cancel() })])
+            } else if let code = auth.error {
+                if code == "provider_not_configured" {
+                    LegacyDialog(title: "Вход ещё не подключён",
+                                 message: selectedGoogle
+                                    ? "Вход через Google ещё не настроен: нужны Client ID и настройки провайдера на сервере. Сейчас вход не выполняется."
+                                    : "Вход через Telegram ещё не настроен: нужны настройки Login в BotFather и Client ID на сервере. Сейчас вход не выполняется.",
+                                 buttons: [("Понятно", { auth.error = nil })], dismiss: { auth.error = nil })
+                } else {
+                    LegacyDialog(title: "Вход не выполнен", message: AuthController.message(code),
+                                 buttons: [("Закрыть", { auth.error = nil }),
+                                           ("Повторить", { auth.error = nil; auth.begin(selectedGoogle ? "google" : "telegram") })],
+                                 dismiss: { auth.error = nil })
+                }
             }
         }
     }
-
-    private var alertTitle: String { auth.error == "provider_not_configured" ? "Вход ещё не подключён" : "Вход не выполнен" }
 
     private func provider(google: Bool) -> some View {
         Button {
@@ -65,15 +66,63 @@ struct LoginView: View {
                     .accessibilityHidden(true)
                 Text(google ? "Войти через Google" : "Войти через Telegram").font(Theme.matter(15))
                 // Balance the start icon so the label stays on the button's true center axis.
-                Color.clear.frame(width: 20, height: 20)
+                Image(google ? "google_logo" : "telegram_logo").resizable().scaledToFit().frame(height: 20).hidden()
             }
             .foregroundStyle(google ? Color(hex: 0x1F1F1F) : Color(hex: 0xF2F2F2))
+            .padding(.horizontal, 20).padding(.vertical, 17)
             .frame(maxWidth: .infinity, minHeight: 56)
             .background(RoundedRectangle(cornerRadius: 14).fill(google ? Color(hex: 0xF2F2F2) : Color(hex: 0x292A2D)))
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(google ? .clear : Color(hex: 0x505258), lineWidth: 1))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RippleStyle(radius: 14, color: google ? Color(hex: 0x808080).opacity(0.13) : Color.white.opacity(0.2)))
         .disabled(auth.busy)
         .opacity(auth.busy ? 0.65 : 1)
+    }
+}
+
+/// android:Theme.Material (dark) default Button: grey, 2dp corners, 4/6dp insets.
+struct LegacyButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(Theme.sans(14, medium: true)).foregroundStyle(.white)
+            .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 36)
+            .background(RoundedRectangle(cornerRadius: 2).fill(Color(hex: 0x5A595B)))
+            .overlay(RoundedRectangle(cornerRadius: 2).fill(configuration.isPressed ? Color.white.opacity(0.2) : .clear))
+            .padding(.vertical, 6).padding(.horizontal, 4)
+            .frame(minHeight: 48)
+    }
+}
+
+/// android.app.AlertDialog in Theme.Material (dark).
+struct LegacyDialog: View {
+    let title: String
+    let message: String
+    let buttons: [(String, () -> Void)]
+    var dismiss: (() -> Void)? = nil
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.6).ignoresSafeArea().onTapGesture { dismiss?() }
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title).font(Theme.sans(20, medium: true)).foregroundStyle(.white)
+                    .padding(.horizontal, 24).padding(.top, 24)
+                Text(message).font(Theme.sans(16)).foregroundStyle(Color.white.opacity(0.7)).lineSpacing(4)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 24).padding(.top, 20)
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    ForEach(Array(buttons.enumerated()), id: \.offset) { _, button in
+                        Button(action: button.1) {
+                            Text(button.0.uppercased()).font(Theme.sans(14, medium: true)).foregroundStyle(Color(hex: 0xBFC1C5))
+                                .padding(.horizontal, 8).frame(minWidth: 64, minHeight: 36).contentShape(Rectangle())
+                        }
+                        .buttonStyle(RippleStyle(radius: 2, color: Color.white.opacity(0.2)))
+                    }
+                }
+                .padding(.horizontal, 12).padding(.top, 16).padding(.bottom, 8)
+            }
+            .background(RoundedRectangle(cornerRadius: 2).fill(Color(hex: 0x424242)))
+            .padding(.horizontal, 24)
+        }
+        .accessibilityAddTraits(.isModal)
     }
 }
