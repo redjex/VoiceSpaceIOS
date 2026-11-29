@@ -22,7 +22,7 @@ struct SettingsPages {
             }
             .buttonStyle(PillPressStyle())
             .accessibilityLabel(L.s("set_back"))
-            Text(L.s(title)).font(theme.font(22, bold: true)).foregroundStyle(theme.INK).padding(.leading, 14)
+            WText(L.s(title), size: 22, bold: true, color: theme.INK).padding(.leading, 14)
                 .frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
         }
     }
@@ -126,8 +126,8 @@ struct SettingsPages {
 
     func note(_ title: String, _ body: String) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(L.s(title)).font(theme.font(20, bold: true)).foregroundStyle(theme.INK).accessibilityAddTraits(.isHeader)
-            Text(L.s(body)).font(theme.font(15, bold: false)).foregroundStyle(theme.MUTED).fixedSize(horizontal: false, vertical: true).padding(.top, 4)
+            WText(L.s(title), size: 20, bold: true, color: theme.INK).accessibilityAddTraits(.isHeader)
+            WText(L.s(body), size: 15, bold: false, color: theme.MUTED).padding(.top, 4)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 20)
@@ -136,7 +136,7 @@ struct SettingsPages {
     }
 
     func section(_ title: String, first: Bool = false) -> some View {
-        Text(L.s(title)).font(theme.font(15, bold: true)).foregroundStyle(theme.MUTED)
+        WText(L.s(title), size: 15, bold: true, color: theme.MUTED)
             .padding(.horizontal, 20).padding(.top, first ? 4 : 12).padding(.bottom, 8).accessibilityAddTraits(.isHeader)
     }
 
@@ -163,10 +163,10 @@ struct SettingsPages {
         HStack(spacing: 0) {
             badge.frame(width: 50, height: 50)
             VStack(alignment: .leading, spacing: 0) {
-                Text(title).font(theme.font(17, bold: true)).foregroundStyle(available ? theme.INK : theme.MUTED).fixedSize(horizontal: false, vertical: true)
-                if let subtitle { Text(subtitle).font(theme.font(15, bold: false)).foregroundStyle(theme.MUTED).fixedSize(horizontal: false, vertical: true) }
+                WText(title, size: 17, bold: true, color: available ? theme.INK : theme.MUTED)
+                if let subtitle { WText(subtitle, size: 15, bold: false, color: theme.MUTED) }
                 if !available {
-                    Text(L.s("set_unavailable")).font(theme.font(12, bold: true)).foregroundStyle(theme.MUTED)
+                    WText(L.s("set_unavailable"), size: 12, bold: true, color: theme.MUTED)
                         .padding(.horizontal, 9).padding(.vertical, 4).background(RoundedRectangle(cornerRadius: 12).fill(theme.OFF)).padding(.top, 5)
                 }
             }
@@ -228,8 +228,8 @@ struct SettingsPagesBlocks {
 
     func note(_ title: String, _ body: String) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(L.s(title)).font(theme.font(20, bold: true)).foregroundStyle(theme.INK)
-            Text(L.s(body)).font(theme.font(15, bold: false)).foregroundStyle(theme.MUTED).fixedSize(horizontal: false, vertical: true).padding(.top, 4)
+            WText(L.s(title), size: 20, bold: true, color: theme.INK)
+            WText(L.s(body), size: 15, bold: false, color: theme.MUTED).padding(.top, 4)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 20)
@@ -238,7 +238,7 @@ struct SettingsPagesBlocks {
     }
 
     func section(_ title: String, first: Bool = false) -> some View {
-        Text(L.s(title)).font(theme.font(15, bold: true)).foregroundStyle(theme.MUTED)
+        WText(L.s(title), size: 15, bold: true, color: theme.MUTED)
             .padding(.horizontal, 20).padding(.top, first ? 4 : 12).padding(.bottom, 8).accessibilityAddTraits(.isHeader)
     }
 
@@ -247,10 +247,10 @@ struct SettingsPagesBlocks {
             Badge(image: icon, inset: 13, fill: available ? theme.ACCENT : theme.OFF, tint: !available && theme.light ? theme.MUTED : .white,
                   imageOpacity: available ? 1 : 115.0 / 255)
             VStack(alignment: .leading, spacing: 0) {
-                Text(L.s(title)).font(theme.font(17, bold: true)).foregroundStyle(available ? theme.INK : theme.MUTED).fixedSize(horizontal: false, vertical: true)
-                Text(L.s(subtitle)).font(theme.font(15, bold: false)).foregroundStyle(theme.MUTED).fixedSize(horizontal: false, vertical: true)
+                WText(L.s(title), size: 17, bold: true, color: available ? theme.INK : theme.MUTED)
+                WText(L.s(subtitle), size: 15, bold: false, color: theme.MUTED)
                 if !available {
-                    Text(L.s("set_unavailable")).font(theme.font(12, bold: true)).foregroundStyle(theme.MUTED)
+                    WText(L.s("set_unavailable"), size: 12, bold: true, color: theme.MUTED)
                         .padding(.horizontal, 9).padding(.vertical, 4).background(RoundedRectangle(cornerRadius: 12).fill(theme.OFF)).padding(.top, 5)
                 }
             }
@@ -295,7 +295,7 @@ struct AppearancePage: View {
             blocks.section("set_text_motion")
             SettingsCard {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(L.s("set_text_size")).font(theme.font(17, bold: true)).foregroundStyle(theme.INK).accessibilityAddTraits(.isHeader)
+                    WText(L.s("set_text_size"), size: 17, bold: true, color: theme.INK).accessibilityAddTraits(.isHeader)
                     HStack(spacing: 0) {
                         let names = ["set_size_small", "set_size_normal", "set_size_large", "set_size_xlarge"]
                         ForEach(0..<AppTheme.textScales.count, id: \.self) { i in
@@ -329,7 +329,7 @@ struct AppearancePage: View {
         return Button { theme.setLight(light) } label: {
             HStack(spacing: 0) {
                 Badge(image: icon, inset: 11, fill: theme.ACCENT, tint: .white)
-                Text(L.s(title)).font(theme.font(17, bold: true)).foregroundStyle(theme.INK)
+                WText(L.s(title), size: 17, bold: true, color: theme.INK)
                     .padding(.leading, 22).padding(.trailing, 4).frame(maxWidth: .infinity, alignment: .leading)
                 Icon(name: "ic_nav_done", tint: theme.ACCENT).frame(width: 24, height: 24).opacity(current ? 1 : 0)
             }
@@ -341,7 +341,7 @@ struct AppearancePage: View {
 
     private func choice<Content: View>(_ title: String, @ViewBuilder _ options: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(L.s(title)).font(theme.font(17, bold: true)).foregroundStyle(theme.INK).accessibilityAddTraits(.isHeader)
+            WText(L.s(title), size: 17, bold: true, color: theme.INK).accessibilityAddTraits(.isHeader)
             HStack(spacing: 10) { options() }.padding(.top, 10)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -369,7 +369,7 @@ struct LegalSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             Capsule().fill(theme.STROKE).frame(width: 40, height: 4).padding(.top, 10)
-            Text(L.s("set_legal_title")).font(theme.font(22, bold: true)).foregroundStyle(theme.INK)
+            WText(L.s("set_legal_title"), size: 22, bold: true, color: theme.INK)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 12)
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 10) {
@@ -394,7 +394,7 @@ struct LegalSheet: View {
 
     private func card(_ title: String, _ paragraphs: [String], size: CGFloat = 15, selectable: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(L.s(title)).font(theme.font(17, bold: true)).foregroundStyle(theme.INK).accessibilityAddTraits(.isHeader)
+            WText(L.s(title), size: 17, bold: true, color: theme.INK).accessibilityAddTraits(.isHeader)
             ForEach(Array(paragraphs.enumerated()), id: \.offset) { _, text in
                 let view = Text(text).font(theme.font(size, bold: false)).foregroundStyle(theme.MUTED).lineSpacing(size * 0.18)
                     .fixedSize(horizontal: false, vertical: true)

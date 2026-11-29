@@ -60,7 +60,7 @@ struct RootView: View {
 
     private func start() {
         #if DEBUG
-        // Debug-only entry for UI checks: -VSScreen onboarding|login|workspace, -VSTab 0...3, -VSDialog models|message
+        // Debug-only entry for UI checks: -VSScreen onboarding|login|workspace, -VSTab 0...3, -VSDialog models|message|signin|incomplete, -VSOpen <id>, -VSPage 1...6
         switch UserDefaults.standard.string(forKey: "VSScreen") {
         case "onboarding": screen = .onboarding(0); return
         case "login": screen = .login; return
@@ -85,6 +85,7 @@ struct RootView: View {
                 model.onSignIn = { workspace = nil; screen = .login }
                 #if DEBUG
                 if UserDefaults.standard.object(forKey: "VSTab") != nil { model.tab = UserDefaults.standard.integer(forKey: "VSTab") }
+                if let id = UserDefaults.standard.string(forKey: "VSOpen") { model.openRecording(id) }
                 switch UserDefaults.standard.string(forKey: "VSDialog") {
                 case "models": model.models()
                 case "message": model.message(L.s("op_models_downloaded"), L.s("op_models_downloaded_detail"))

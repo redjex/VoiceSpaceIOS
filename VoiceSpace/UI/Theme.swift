@@ -89,6 +89,12 @@ final class AppTheme: ObservableObject {
     func uiFont(_ size: CGFloat, bold: Bool) -> UIFont {
         UIFont(name: bold ? "Matter-SemiBold" : "Matter-Regular", size: size * scale) ?? .systemFont(ofSize: size * scale)
     }
+    /// Android TextView line height for Matter (includeFontPadding=false): FontMetricsInt rounds
+    /// ascent (0.95em, Math.round on the negative value) and descent (0.24em) to whole pixels.
+    func line(_ size: CGFloat) -> CGFloat {
+        let px = size * scale * UIScreen.main.scale
+        return (-(-0.95 * px + 0.5).rounded(.down) + (0.24 * px + 0.5).rounded(.down)) / UIScreen.main.scale
+    }
     func font(_ size: CGFloat, bold: Bool) -> Font {
         .custom(bold ? "Matter-SemiBold" : "Matter-Regular", fixedSize: size * scale)
     }

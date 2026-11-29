@@ -48,8 +48,8 @@ struct SettingsRow<Leading: View, Trailing: View>: View {
         let row = HStack(spacing: 0) {
             leading.frame(width: 50, height: 50)
             VStack(alignment: .leading, spacing: 0) {
-                Text(title).font(theme.font(17, bold: true)).foregroundStyle(titleColor ?? theme.INK).fixedSize(horizontal: false, vertical: true)
-                if let subtitle { Text(subtitle).font(theme.font(15, bold: false)).foregroundStyle(theme.MUTED).fixedSize(horizontal: false, vertical: true) }
+                WText(title, size: 17, bold: true, color: titleColor ?? theme.INK)
+                if let subtitle { WText(subtitle, size: 15, bold: false, color: theme.MUTED) }
                 extra
             }
             .padding(.leading, compact ? 12 : 22).padding(.trailing, 4)
@@ -84,8 +84,8 @@ struct HomePage: View {
                 Image("figma_world_map").resizable().scaledToFit().padding(.top, 12).padding(.bottom, 13)
                     .frame(maxWidth: .infinity).frame(height: 196).background(theme.ACCENT).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(L.s("ws_transcription")).font(theme.font(20, bold: true)).foregroundStyle(theme.INK)
-                    Text(L.s("ws_transcription_description")).font(theme.font(15, bold: false)).foregroundStyle(theme.MUTED)
+                    WText(L.s("ws_transcription"), size: 20, bold: true, color: theme.INK)
+                    WText(L.s("ws_transcription_description"), size: 15, bold: false, color: theme.MUTED)
                         .fixedSize(horizontal: false, vertical: true).padding(.top, 3)
                     Button(L.s(model.recording ? "ws_stop_recording" : "ws_try")) { model.record() }
                         .buttonStyle(VSButtonStyle(size: 20, minHeight: 60, wide: true))
@@ -126,7 +126,7 @@ struct LivePage: View {
                 Text(Format.clock(model.elapsedMs)).font(theme.font(12, bold: true).monospacedDigit()).foregroundStyle(theme.INK)
             }
             if !state.isEmpty {
-                Text(state).font(theme.font(13, bold: false)).foregroundStyle(theme.MUTED).accessibilityAddTraits(.updatesFrequently)
+                WText(state, size: 13, bold: false, color: theme.MUTED).accessibilityAddTraits(.updatesFrequently)
             }
             Color.clear.frame(height: 8)
             if model.busy && !model.recording {
@@ -162,10 +162,10 @@ struct LivePage: View {
         let bubbleWidth = max(1, min(available - 34, (available * 278 / 402).rounded()))
         return VStack(alignment: .leading, spacing: 0) {
             Text(Recording.speakerName(segment.speaker)).font(theme.font(10, bold: true))
-                .foregroundStyle(right ? Color.white.opacity(0x8F / 255) : theme.MUTED)
-            Text(segment.text.trimmingCharacters(in: .whitespaces)).font(theme.font(20, bold: true))
-                .foregroundStyle(right ? theme.ON : theme.INK).textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true).padding(.top, 4)
+                .foregroundStyle(right ? Color.white.opacity(0x8F / 255) : theme.MUTED).frame(height: theme.line(10))
+            SelectableGreedyText(text: segment.text.trimmingCharacters(in: .whitespaces), font: theme.uiFont(20, bold: true),
+                                 color: UIColor(right ? theme.ON : theme.INK), pitch: theme.line(20))
+                .padding(.top, 4)
         }
         .padding(.leading, 13).padding(.trailing, 13).padding(.top, 11).padding(.bottom, 12)
         .frame(width: bubbleWidth, alignment: .leading)
@@ -221,8 +221,8 @@ struct LibraryPage: View {
                     HStack(spacing: 0) {
                         Badge(image: "library_waveform", inset: 13, fill: theme.ACCENT, tint: .white)
                         VStack(alignment: .leading, spacing: 0) {
-                            Text(L.s("ws_library")).font(theme.font(23, bold: true)).foregroundStyle(theme.INK)
-                            Text(total > 0 ? L.s("lib_summary", count, Format.duration(total)) : count).font(theme.font(15, bold: false)).foregroundStyle(theme.MUTED)
+                            WText(L.s("ws_library"), size: 23, bold: true, color: theme.INK)
+                            WText(total > 0 ? L.s("lib_summary", count, Format.duration(total)) : count, size: 15, bold: false, color: theme.MUTED)
                         }
                         .padding(.leading, 13).frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -233,7 +233,7 @@ struct LibraryPage: View {
                 .background(RoundedRectangle(cornerRadius: 40).fill(theme.SURFACE))
                 ForEach(groups(items), id: \.day) { group in
                     if group.label.isEmpty { Color.clear.frame(height: 10) } else {
-                        Text(group.label).font(theme.font(15, bold: true)).foregroundStyle(theme.MUTED)
+                        WText(group.label, size: 15, bold: true, color: theme.MUTED)
                             .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 8).accessibilityAddTraits(.isHeader)
                     }
                     SettingsCard {
@@ -253,8 +253,8 @@ struct LibraryPage: View {
                 .padding(.vertical, compact ? 30 : 42).frame(maxWidth: .infinity).frame(height: compact ? 124 : 160)
                 .background(theme.ACCENT).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
-                Text(L.s("lib_empty_title")).font(theme.font(20, bold: true)).foregroundStyle(theme.INK)
-                Text(L.s("lib_empty_text")).font(theme.font(13, bold: false)).foregroundStyle(theme.MUTED)
+                WText(L.s("lib_empty_title"), size: 20, bold: true, color: theme.INK)
+                WText(L.s("lib_empty_text"), size: 13, bold: false, color: theme.MUTED)
                     .fixedSize(horizontal: false, vertical: true).padding(.top, 3)
                 importButton(compact: compact).padding(.top, 15)
             }
@@ -320,7 +320,7 @@ struct LibraryPage: View {
                 Badge(image: kind == .text ? "library_text" : kind == .processing ? "library_clock" : "library_waveform", inset: 13,
                       fill: kind == .text ? theme.ACCENT : theme.OFF, tint: kind != .text && theme.light ? theme.MUTED : .white)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(theme.font(17, bold: true)).foregroundStyle(theme.INK).lineLimit(2)
+                    WText(title, size: 17, bold: true, color: theme.INK, lines: 2)
                     (Text(prefix) + Text(status).foregroundColor(accent ? theme.ACCENT : theme.MUTED))
                         .font(theme.font(15, bold: false)).foregroundStyle(theme.MUTED)
                 }
@@ -380,7 +380,7 @@ struct SettingsPage: View {
     private func icon(_ image: String?) -> some View {
         Group {
             if let image { Icon(name: image, tint: image.hasPrefix("ic_") ? .white : nil).padding(10) }
-            else { Text(L.s("ws_currency_icon")).font(theme.font(32, bold: true)).foregroundStyle(theme.ON) }
+            else { WText(L.s("ws_currency_icon"), size: 32, bold: true, color: theme.ON) }
         }
         .frame(width: 50, height: 50).background(RoundedRectangle(cornerRadius: 25).fill(theme.ACCENT)).accessibilityHidden(true)
     }
@@ -393,9 +393,9 @@ struct SettingsPage: View {
         let english = theme.language == "en"
         return SettingsRow(title: L.s("ws_change_language"), action: { theme.toggleLanguage() }) { icon("figma_language") } trailing: {
             HStack(spacing: 0) {
-                Text("RU").font(theme.font(13, bold: true)).foregroundStyle(english ? theme.INK : theme.ON)
+                WText("RU", size: 13, bold: true, color: english ? theme.INK : theme.ON)
                     .frame(width: 39, height: 28).background(RoundedRectangle(cornerRadius: 22).fill(english ? .clear : theme.ACCENT))
-                Text("EN").font(theme.font(13, bold: true)).foregroundStyle(english ? theme.ON : theme.INK)
+                WText("EN", size: 13, bold: true, color: english ? theme.ON : theme.INK)
                     .frame(width: 39, height: 28).background(RoundedRectangle(cornerRadius: 22).fill(english ? theme.ACCENT : .clear))
             }
             .padding(2).background(RoundedRectangle(cornerRadius: 24).fill(theme.OFF))

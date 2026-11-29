@@ -5,16 +5,24 @@ import UniformTypeIdentifiers
 struct WorkspaceView: View {
     @ObservedObject var model: WorkspaceModel
     @ObservedObject var theme = AppTheme.shared
-    @State private var subPage = 0
+    @State private var subPage: Int = {
+        #if DEBUG
+        return UserDefaults.standard.integer(forKey: "VSPage")
+        #else
+        return 0
+        #endif
+    }()
     @State private var subParent = 0
     @State private var settingsReturnTab = 0
     @State private var showImporter = false
     @State private var legal = false
     /// Header: 10 + 46 + 12; dock: 8 + (4 + 62 + 4) + 16 (dp == pt).
-    static let headerHeight: CGFloat = 70, footerHeight: CGFloat = 94
+    static let footerHeight: CGFloat = 94
     @State private var glow: Double = 0
     @State private var recordReveal: CGFloat = 0
     @State private var navigationPosition: CGFloat = 0
+    @State private var topFade: Double = 0
+    @State private var bottomFade: Double = 0
 
     var body: some View {
         GeometryReader { root in
@@ -29,12 +37,25 @@ struct WorkspaceView: View {
                             Color.clear.frame(height: 0).id("bottom")
                         }
                         .padding(.horizontal, 17)
-                        .padding(.top, (model.tab == 3 && subPage == 0 ? insets.top : insets.top + Self.headerHeight) + pageTop)
+                        .padding(.top, (model.tab == 3 && subPage == 0 ? insets.top : insets.top + headerHeight) + pageTop)
                         .padding(.bottom, bottomInset + Self.footerHeight + 20)
                         .id("\(model.tab)-\(subPage)")
                         .transition(.opacity)
+                        .background(GeometryReader { content in
+                            Color.clear.preference(key: ScrollExtent.self, value: content.frame(in: .named("workspace-scroll")))
+                        })
                     }
-                    .mask(EdgeFade(top: model.tab == 3 && subPage == 0 ? insets.top : insets.top + Self.headerHeight, bottom: bottomInset + Self.footerHeight))
+                    .coordinateSpace(name: "workspace-scroll")
+                    .onPreferenceChange(ScrollExtent.self) { frame in
+                        // EdgeScrollView.updateFade: an edge fades only while there is content to scroll to.
+                        let top: Double = frame.minY < -0.5 ? 1 : 0
+                        let bottom: Double = frame.maxY > root.size.height + insets.top + insets.bottom + 0.5 ? 1 : 0
+                        if top != topFade || bottom != bottomFade {
+                            withAnimation(theme.motion ? .linear(duration: 0.2) : nil) { topFade = top; bottomFade = bottom }
+                        }
+                    }
+                    .mask(EdgeFade(top: model.tab == 3 && subPage == 0 ? insets.top : insets.top + headerHeight, bottom: bottomInset + Self.footerHeight,
+                                   topOpacity: topFade, bottomOpacity: bottomFade))
                     .onChange(of: model.transcript?.segments.count) { _, _ in
                         if model.tab == 1 && (model.recording || model.busy) { withAnimation { reader.scrollTo("bottom", anchor: .bottom) } }
                     }
@@ -73,6 +94,8 @@ struct WorkspaceView: View {
         .onAppear { glow = model.tab == 1 ? 1 : 0; recordReveal = model.tab == 1 ? 1 : 0; navigationPosition = CGFloat(min(model.tab, 2)) }
     }
 
+    /// Measured Android top bars: workspace header 70dp (48dp MaterialButton), settings page header 68dp.
+    private var headerHeight: CGFloat { subPage != 0 ? 68 : 70 }
     private var pageTop: CGFloat { subPage != 0 ? 8 : model.tab == 3 ? 11 : model.tab == 1 ? 25 : 16 }
 
     private func animateTab(_ tab: Int) {
@@ -125,7 +148,7 @@ struct WorkspaceView: View {
                 Button { select(3) } label: {
                     HStack(spacing: 0) {
                         AvatarView(name: model.displayName, url: model.avatarUrl).frame(width: 39, height: 39)
-                        Text(L.s("ws_settings")).font(theme.font(17, bold: true)).foregroundStyle(theme.INK).padding(.leading, 8)
+                        WText(L.s("ws_settings"), size: 17, bold: true, color: theme.INK).padding(.leading, 8)
                     }
                     .padding(.leading, 4).padding(.vertical, 4).padding(.trailing, 16)
                     .frame(minHeight: 46)
@@ -253,15 +276,27 @@ struct WorkspaceView: View {
 }
 
 /// Masks scrolling content under the header and dock (EdgeScrollView).
+private struct ScrollExtent: PreferenceKey {
+    static let defaultValue = CGRect.zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
+}
+
+/// EdgeScrollView masks: alpha 1 - opacity * strength, strength 1 at the edge and 199/255 at 65%.
 private struct EdgeFade: View {
     let top: CGFloat
     let bottom: CGFloat
+    var topOpacity: Double
+    var bottomOpacity: Double
     var body: some View {
         VStack(spacing: 0) {
-            LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.22), location: 0.65), .init(color: .black, location: 1)],
+            LinearGradient(stops: [.init(color: .black.opacity(1 - topOpacity), location: 0),
+                                   .init(color: .black.opacity(1 - topOpacity * 199 / 255), location: 0.65),
+                                   .init(color: .black, location: 1)],
                            startPoint: .top, endPoint: .bottom).frame(height: top + 22)
             Color.black
-            LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black.opacity(0.22), location: 0.35), .init(color: .clear, location: 1)],
+            LinearGradient(stops: [.init(color: .black, location: 0),
+                                   .init(color: .black.opacity(1 - bottomOpacity * 199 / 255), location: 0.35),
+                                   .init(color: .black.opacity(1 - bottomOpacity), location: 1)],
                            startPoint: .top, endPoint: .bottom).frame(height: bottom + 22)
         }
         .ignoresSafeArea()

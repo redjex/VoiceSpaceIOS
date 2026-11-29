@@ -345,10 +345,10 @@ struct GreedyText: UIViewRepresentable {
     var pitch: CGFloat? = nil
     var alignment: NSTextAlignment = .natural
     var kern: CGFloat = 0
+    var lines = 0
 
     func makeUIView(context: Context) -> UILabel {
         let label = UILabel()
-        label.numberOfLines = 0
         label.lineBreakMode = .byWordWrapping
         label.lineBreakStrategy = []
         label.clipsToBounds = false
@@ -359,10 +359,57 @@ struct GreedyText: UIViewRepresentable {
         let style = NSMutableParagraphStyle()
         if let pitch { style.minimumLineHeight = pitch; style.maximumLineHeight = pitch }
         style.alignment = alignment; style.lineBreakMode = .byWordWrapping; style.lineBreakStrategy = []
+        label.numberOfLines = lines; label.lineBreakMode = lines > 0 ? .byTruncatingTail : .byWordWrapping
         label.attributedText = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: style, .kern: kern])
         label.accessibilityLabel = text
     }
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UILabel, context: Context) -> CGSize? {
+        let width = proposal.width ?? .greatestFiniteMagnitude
+        let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        return CGSize(width: min(width, ceil(size.width)), height: size.height)
+    }
+}
+
+/// Workspace TextView: Matter, greedy wrapping and Android's whole-pixel line height.
+struct WText: View {
+    @ObservedObject private var theme = AppTheme.shared
+    let text: String
+    let size: CGFloat
+    let bold: Bool
+    let color: Color
+    var lines = 0
+    init(_ text: String, size: CGFloat, bold: Bool, color: Color, lines: Int = 0) {
+        self.text = text; self.size = size; self.bold = bold; self.color = color; self.lines = lines
+    }
+    var body: some View {
+        GreedyText(text: text, font: theme.uiFont(size, bold: bold), color: UIColor(color), pitch: theme.line(size), lines: lines)
+    }
+}
+
+/// GreedyText that can be selected like a TextView with setTextIsSelectable(true).
+struct SelectableGreedyText: UIViewRepresentable {
+    let text: String
+    let font: UIFont
+    var color: UIColor
+    var pitch: CGFloat? = nil
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.isEditable = false; view.isSelectable = true; view.isScrollEnabled = false
+        view.backgroundColor = .clear
+        view.textContainerInset = .zero; view.textContainer.lineFragmentPadding = 0
+        view.textContainer.lineBreakMode = .byWordWrapping
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return view
+    }
+    func updateUIView(_ view: UITextView, context: Context) {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byWordWrapping; style.lineBreakStrategy = []
+        if let pitch { style.minimumLineHeight = pitch; style.maximumLineHeight = pitch }
+        view.attributedText = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: style])
+        view.tintColor = color
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
         let width = proposal.width ?? .greatestFiniteMagnitude
         let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
         return CGSize(width: proposal.width ?? size.width, height: size.height)
