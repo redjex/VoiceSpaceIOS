@@ -417,16 +417,19 @@ struct MaterialDialogView: View {
     var body: some View {
         GeometryReader { root in
             let width = min(560, (root.size.width * 0.95).rounded() - 48)
+            let large = Self.titleSize(dialog.title, screen: root.size.width) == 24
             ZStack {
                 Color.black.opacity(0.32).ignoresSafeArea().onTapGesture { if dialog.cancelable { dismiss() } }
                 VStack(alignment: .leading, spacing: 0) {
-                    GreedyText(text: dialog.title, font: Fonts.sansUI(18), color: UIColor(theme.INK))
-                        .padding(.horizontal, 24).padding(.top, 20.7)
+                    GreedyText(text: dialog.title, font: Fonts.sansUI(large ? 24 : 18), color: UIColor(theme.INK))
+                        .padding(.horizontal, 24).padding(.top, large ? 21.3 : 20.7)
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) {
                             if let message = dialog.message {
+                                // contentPanel keeps a minimum height, so one- or two-line messages leave extra space.
                                 GreedyText(text: message, font: Fonts.sansUI(14), color: UIColor(theme.MUTED), pitch: 20, kern: 0.25)
-                                    .padding(.horizontal, 24).padding(.top, 14.6)
+                                    .padding(.horizontal, 24).padding(.top, large ? 15 : 14.6)
+                                    .frame(minHeight: (large ? 15 : 14.6) + 49.9, alignment: .top)
                             }
                             ForEach(dialog.items) { item in
                                 Button { dismiss(); item.action() } label: {
@@ -438,7 +441,7 @@ struct MaterialDialogView: View {
                         }
                     }
                     .fixedSize(horizontal: false, vertical: true)
-                    buttons(width: width - 48).padding(.horizontal, 24).padding(.top, 15.4).padding(.bottom, 13.3)
+                    buttons(width: width - 48).padding(.horizontal, 24).padding(.bottom, 13.3)
                 }
                 .frame(width: width)
                 .background(RoundedRectangle(cornerRadius: 28).fill(theme.DIALOG))
@@ -457,14 +460,22 @@ struct MaterialDialogView: View {
             VStack(alignment: .trailing, spacing: 0) {
                 ForEach(dialog.buttons.reversed() + (dialog.neutral.map { [$0] } ?? [])) { button($0) }
             }
-            .frame(maxWidth: .infinity, alignment: .trailing)
+            .frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 15.4)
         } else {
             HStack(spacing: 8) {
                 if let neutral = dialog.neutral { button(neutral) }
                 Spacer(minLength: 0)
                 ForEach(dialog.buttons) { button($0) }
             }
+            .padding(.top, 15.4)
         }
+    }
+
+    /// ViewRootImpl first measures WRAP_CONTENT dialogs at config_prefDialogWidth (320dp); a 24sp
+    /// title ellipsized there makes DialogTitle switch to TextAppearance.Medium (18sp, two lines).
+    static func titleSize(_ title: String, screen: CGFloat) -> CGFloat {
+        let width = (title as NSString).size(withAttributes: [.font: Fonts.sansUI(24)]).width
+        return width > min(320, screen) - 96 ? 18 : 24
     }
 
     private static func buttonWidth(_ title: String) -> CGFloat {

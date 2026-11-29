@@ -73,8 +73,13 @@ final class WorkspaceModel: NSObject, ObservableObject {
         let text: String
     }
 
+    let local: Bool
+    /// Local mode: leave the device workspace for the registration screen.
+    var onSignIn: () -> Void = {}
+
     init(owner: String, displayName: String, avatarUrl: String?, local: Bool) throws {
         self.owner = owner
+        self.local = local
         userName = displayName.trimmingCharacters(in: .whitespaces)
         self.avatarUrl = avatarUrl
         store = try RecordingStore(owner: owner, local: local)
@@ -304,6 +309,11 @@ final class WorkspaceModel: NSObject, ObservableObject {
 
     func signOut() {
         if working || importing || recorder != nil { message(L.s("op_operation_active"), L.s("op_account_wait")); return }
+        if local {
+            dialog = MDialog(title: L.s("op_sign_in_title"), message: L.s("op_sign_in_detail"),
+                             buttons: [DialogAction(title: L.s("op_cancel")), DialogAction(title: L.s("op_sign_in")) { self.onSignIn() }])
+            return
+        }
         dialog = MDialog(title: L.s("op_sign_out_title"), message: L.s("op_sign_out_detail"),
                          buttons: [DialogAction(title: L.s("op_cancel")), DialogAction(title: L.s("op_sign_out")) { self.onSignOut() }])
     }

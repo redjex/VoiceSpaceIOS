@@ -60,7 +60,7 @@ struct RootView: View {
 
     private func start() {
         #if DEBUG
-        // Debug-only entry for UI checks: -VSScreen onboarding|login|workspace, -VSTab 0...3, -VSDialog models
+        // Debug-only entry for UI checks: -VSScreen onboarding|login|workspace, -VSTab 0...3, -VSDialog models|message
         switch UserDefaults.standard.string(forKey: "VSScreen") {
         case "onboarding": screen = .onboarding(0); return
         case "login": screen = .login; return
@@ -82,9 +82,16 @@ struct RootView: View {
             do {
                 let model = try WorkspaceModel(owner: user.id, displayName: user.name, avatarUrl: user.avatarUrl, local: local)
                 model.onSignOut = { auth.logout() }
+                model.onSignIn = { workspace = nil; screen = .login }
                 #if DEBUG
                 if UserDefaults.standard.object(forKey: "VSTab") != nil { model.tab = UserDefaults.standard.integer(forKey: "VSTab") }
-                if UserDefaults.standard.string(forKey: "VSDialog") == "models" { model.models() }
+                switch UserDefaults.standard.string(forKey: "VSDialog") {
+                case "models": model.models()
+                case "message": model.message(L.s("op_models_downloaded"), L.s("op_models_downloaded_detail"))
+                case "signin": model.signOut()
+                case "incomplete": model.message(L.s("op_download_incomplete"), "/data/user/0/com.voicespace.app/no_backup/speech-compact-v2/v3_e2e_rnnt_encoder.int8.onnx: open failed: EACCES (Permission denied)")
+                default: break
+                }
                 #endif
                 workspace = model; failure = nil
             } catch { workspace = nil; failure = L.s("op_import_error_detail") }
