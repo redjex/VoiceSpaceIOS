@@ -1,0 +1,4 @@
+// Copy to Config/Auth.xcconfig. No provider secrets belong here or in the app.
+// "//" starts a comment in xcconfig, so write the scheme as https:/$()/
+// Simulator + local server (Debug only): http:/$()/localhost:8787
+AUTH_BASE_URL = https:/$()/auth.example.com

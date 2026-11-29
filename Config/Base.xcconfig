@@ -1,0 +1,4 @@
+// Auth server origin. Override in Config/Auth.xcconfig (gitignored), see Auth.xcconfig.example.
+// Empty means sign-in is honestly unavailable; the local library still works.
+AUTH_BASE_URL =
+#include? "Auth.xcconfig"
