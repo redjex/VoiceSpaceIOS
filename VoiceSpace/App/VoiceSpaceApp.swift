@@ -60,11 +60,11 @@ struct RootView: View {
 
     private func start() {
         #if DEBUG
-        // Debug-only entry for UI checks: -VSScreen onboarding|login|workspace, -VSTab 0...3
+        // Debug-only entry for UI checks: -VSScreen onboarding|login|workspace, -VSTab 0...3, -VSDialog models
         switch UserDefaults.standard.string(forKey: "VSScreen") {
         case "onboarding": screen = .onboarding(0); return
         case "login": screen = .login; return
-        case "workspace": open(AuthUser(id: "device", name: ""), local: true); return
+        case "workspace": open(AuthUser(id: "device", name: L.s("op_local_account")), local: true); return
         default: break
         }
         #endif
@@ -84,6 +84,7 @@ struct RootView: View {
                 model.onSignOut = { auth.logout() }
                 #if DEBUG
                 if UserDefaults.standard.object(forKey: "VSTab") != nil { model.tab = UserDefaults.standard.integer(forKey: "VSTab") }
+                if UserDefaults.standard.string(forKey: "VSDialog") == "models" { model.models() }
                 #endif
                 workspace = model; failure = nil
             } catch { workspace = nil; failure = L.s("op_import_error_detail") }

@@ -88,7 +88,7 @@ struct HomePage: View {
                     Text(L.s("ws_transcription_description")).font(theme.font(15, bold: false)).foregroundStyle(theme.MUTED)
                         .fixedSize(horizontal: false, vertical: true).padding(.top, 3)
                     Button(L.s(model.recording ? "ws_stop_recording" : "ws_try")) { model.record() }
-                        .buttonStyle(VSButtonStyle(size: 20, minHeight: 60)).frame(maxWidth: .infinity)
+                        .buttonStyle(VSButtonStyle(size: 20, minHeight: 60, wide: true))
                         .disabled(!(model.recording || !model.busy)).opacity(model.recording || !model.busy ? 1 : 0.45)
                         .padding(.top, 15)
                         .accessibilityLabel(L.s(model.recording ? "ws_save_recording" : "ws_start_recording"))
@@ -131,7 +131,7 @@ struct LivePage: View {
             Color.clear.frame(height: 8)
             if model.busy && !model.recording {
                 Button(L.s("ws_cancel_processing")) { model.cancelJob() }
-                    .buttonStyle(VSButtonStyle(primary: false)).frame(maxWidth: .infinity).padding(.bottom, 16)
+                    .buttonStyle(VSButtonStyle(primary: false, wide: true)).padding(.bottom, 16)
             }
             if let transcript = model.transcript {
                 ForEach(Array(transcript.segments.enumerated()), id: \.offset) { _, segment in
@@ -141,7 +141,7 @@ struct LivePage: View {
                     Button { model.exportChat(title: transcript.title, text: transcript.exportHeader + transcript.exportText) } label: {
                         HStack(spacing: 8) { Icon(name: "ic_lucide_upload", tint: theme.INK).frame(width: 22, height: 22); Text(L.s("ws_export_chat")) }
                     }
-                    .buttonStyle(VSButtonStyle(primary: false)).frame(maxWidth: .infinity).padding(.top, 5)
+                    .buttonStyle(VSButtonStyle(primary: false, wide: true)).padding(.top, 5)
                 }
             }
             if (model.recording || model.busy) && !unavailable {
@@ -269,7 +269,7 @@ struct LibraryPage: View {
         return Button(action: importAudio) {
             HStack(spacing: 10) { Icon(name: "ic_lucide_upload", tint: enabled ? theme.ON : theme.MUTED).frame(width: 22, height: 22); Text(L.s("ws_import")) }
         }
-        .buttonStyle(VSButtonStyle(size: compact ? 17 : 20, minHeight: 60, fill: enabled ? theme.ACCENT : theme.OFF))
+        .buttonStyle(VSButtonStyle(size: compact ? 17 : 20, minHeight: 60, fill: enabled ? theme.ACCENT : theme.OFF, wide: true))
         .frame(maxWidth: .infinity).disabled(!enabled)
     }
 
@@ -348,12 +348,12 @@ struct SettingsPage: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 0) {
                     AvatarView(name: model.displayName, url: model.avatarUrl).frame(width: 50, height: 50)
-                    Text(model.displayName).font(theme.font(23, bold: true)).foregroundStyle(theme.INK).padding(.leading, 13)
+                    GreedyText(text: model.displayName, font: theme.uiFont(23, bold: true), color: UIColor(theme.INK)).padding(.leading, 13)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.leading, 6).padding(.trailing, 9)
                 Button(L.s("ws_connect_model")) { model.models() }
-                    .buttonStyle(VSButtonStyle(size: 20, minHeight: 60)).frame(maxWidth: .infinity).padding(.top, 15)
+                    .buttonStyle(VSButtonStyle(size: 20, minHeight: 60, wide: true)).padding(.top, 15)
             }
             .padding(.horizontal, 12).padding(.top, 18).padding(.bottom, 10)
             .background(RoundedRectangle(cornerRadius: 40).fill(theme.SURFACE))
@@ -372,8 +372,8 @@ struct SettingsPage: View {
             }
             .padding(.top, 10)
             Button(L.s("ws_sign_out")) { model.signOut() }
-                .buttonStyle(VSButtonStyle(primary: false, size: 20, minHeight: 60, fill: Color(hex: 0xFFFF453A), foreground: theme.ON))
-                .frame(maxWidth: .infinity).padding(.top, 20)
+                .buttonStyle(VSButtonStyle(primary: false, size: 20, minHeight: 60, fill: Color(hex: 0xFFFF453A), foreground: theme.ON, wide: true))
+                .padding(.top, 20)
         }
     }
 
@@ -406,52 +406,75 @@ struct SettingsPage: View {
 
 // MARK: Dialogs
 
-/// MaterialAlertDialog (Material 3): title, message or items, end-aligned text buttons.
+/// MaterialAlertDialog (Material 3), measured against the Android build: window 95% of the
+/// screen minus 24dp background insets, 18sp title, 14sp/20 body with 0.25sp tracking and
+/// 48dp text buttons that stack end-aligned (positive, negative, neutral) when they do not fit.
 struct MaterialDialogView: View {
     @ObservedObject var theme = AppTheme.shared
     let dialog: MDialog
     let dismiss: () -> Void
 
     var body: some View {
-        ZStack {
-            Color.black.opacity(0.32).ignoresSafeArea().onTapGesture { if dialog.cancelable { dismiss() } }
-            VStack(alignment: .leading, spacing: 0) {
-                Text(dialog.title).font(Fonts.sans(24)).foregroundStyle(theme.INK).fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 24).padding(.top, 24).padding(.bottom, dialog.items.isEmpty ? 16 : 12)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        if let message = dialog.message {
-                            Text(message).font(Fonts.sans(14)).lineSpacing(6).foregroundStyle(theme.MUTED)
-                                .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 24)
-                        }
-                        ForEach(dialog.items) { item in
-                            Button { dismiss(); item.action() } label: {
-                                Text(item.title).font(Fonts.sans(16)).foregroundStyle(theme.MUTED)
-                                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).padding(.horizontal, 24).contentShape(Rectangle())
+        GeometryReader { root in
+            let width = min(560, (root.size.width * 0.95).rounded() - 48)
+            ZStack {
+                Color.black.opacity(0.32).ignoresSafeArea().onTapGesture { if dialog.cancelable { dismiss() } }
+                VStack(alignment: .leading, spacing: 0) {
+                    GreedyText(text: dialog.title, font: Fonts.sansUI(18), color: UIColor(theme.INK))
+                        .padding(.horizontal, 24).padding(.top, 20.7)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            if let message = dialog.message {
+                                GreedyText(text: message, font: Fonts.sansUI(14), color: UIColor(theme.MUTED), pitch: 20, kern: 0.25)
+                                    .padding(.horizontal, 24).padding(.top, 14.6)
                             }
-                            .buttonStyle(RowPressStyle())
+                            ForEach(dialog.items) { item in
+                                Button { dismiss(); item.action() } label: {
+                                    Text(item.title).font(Fonts.sans(16)).foregroundStyle(theme.MUTED)
+                                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).padding(.horizontal, 24).contentShape(Rectangle())
+                                }
+                                .buttonStyle(RowPressStyle())
+                            }
                         }
                     }
+                    .fixedSize(horizontal: false, vertical: true)
+                    buttons(width: width - 48).padding(.horizontal, 24).padding(.top, 15.4).padding(.bottom, 13.3)
                 }
-                .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 8) {
-                    if let neutral = dialog.neutral { button(neutral) }
-                    Spacer(minLength: 0)
-                    ForEach(dialog.buttons) { button($0) }
-                }
-                .padding(24)
+                .frame(width: width)
+                .background(RoundedRectangle(cornerRadius: 28).fill(theme.DIALOG))
+                .frame(maxHeight: root.size.height - 160)
             }
-            .frame(minWidth: 280, maxWidth: 560)
-            .background(RoundedRectangle(cornerRadius: 28).fill(theme.DIALOG))
-            .padding(.horizontal, 24).padding(.vertical, 80)
+            .frame(width: root.size.width, height: root.size.height)
         }
+        .ignoresSafeArea()
         .accessibilityAddTraits(.isModal)
+    }
+
+    @ViewBuilder private func buttons(width: CGFloat) -> some View {
+        let all = dialog.buttons + (dialog.neutral.map { [$0] } ?? [])
+        let needed = all.reduce(CGFloat(0)) { $0 + Self.buttonWidth($1.title) } + CGFloat(max(0, all.count - 1)) * 8
+        if needed > width {
+            VStack(alignment: .trailing, spacing: 0) {
+                ForEach(dialog.buttons.reversed() + (dialog.neutral.map { [$0] } ?? [])) { button($0) }
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        } else {
+            HStack(spacing: 8) {
+                if let neutral = dialog.neutral { button(neutral) }
+                Spacer(minLength: 0)
+                ForEach(dialog.buttons) { button($0) }
+            }
+        }
+    }
+
+    private static func buttonWidth(_ title: String) -> CGFloat {
+        max(48, ceil((title as NSString).size(withAttributes: [.font: Fonts.sansUI(14, medium: true), .kern: 0.1]).width) + 24)
     }
 
     private func button(_ action: DialogAction) -> some View {
         Button { dismiss(); action.action() } label: {
-            Text(action.title).font(Fonts.sans(14, medium: true)).foregroundStyle(theme.DIALOG_BUTTON)
-                .padding(.horizontal, 12).frame(minHeight: 40).contentShape(Rectangle())
+            Text(action.title).font(Fonts.sans(14, medium: true)).tracking(0.1).foregroundStyle(theme.DIALOG_BUTTON)
+                .padding(.horizontal, 12).frame(minWidth: 48, minHeight: 48).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }

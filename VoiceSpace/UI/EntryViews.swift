@@ -157,12 +157,10 @@ struct OnboardingView: View {
             ZStack {
                 ConceptBackground()
                 ScrollView(showsIndicators: false) {
-                    WeightedVStack(minHeight: root.size.height - 44) {
+                    WeightedVStack(minHeight: root.size.height + root.safeAreaInsets.bottom - Fonts.androidInset(root.safeAreaInsets.bottom) - 44) {
                         Color.clear.frame(height: max(16, (fullHeight * 148 / 874).rounded() - root.safeAreaInsets.top - 24))
                         EntryBrand()
-                        Text(L.s("entry_onboarding_title")).font(Fonts.entry(42, weight: 600))
-                            .lineSpacing(Fonts.entrySpacing(42, weight: 600, lineHeight: 1.07))
-                            .foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
+                        EntryText(text: L.s("entry_onboarding_title"), size: 42, weight: 600)
                             .padding(.horizontal, 10).padding(.top, 20).padding(.bottom, 21)
                             .accessibilityAddTraits(.isHeader)
                         questions.padding(.horizontal, 10)
@@ -170,8 +168,9 @@ struct OnboardingView: View {
                         EntryDots(current: page, navigate: navigate).frame(maxWidth: .infinity).padding(.bottom, 8)
                         Button(L.s("entry_next")) { navigate(page + 1) }.buttonStyle(EntryButtonStyle())
                     }
-                    .padding(.horizontal, 28).padding(.top, 24).padding(.bottom, 20)
+                    .padding(.horizontal, 28).padding(.top, 24).padding(.bottom, 20 + Fonts.androidInset(root.safeAreaInsets.bottom))
                 }
+                .ignoresSafeArea(.container, edges: .bottom)
                 .scrollDismissesKeyboard(.interactively)
                 if let toast { Toast(text: toast) }
             }
@@ -194,7 +193,7 @@ struct OnboardingView: View {
                         Text(L.s(Self.labels[page][i])).font(Fonts.entry(20, weight: 400)).foregroundStyle(.white)
                         Spacer(minLength: 0)
                     }
-                    .padding(.vertical, 5).frame(minHeight: 39).contentShape(Rectangle())
+                    .frame(height: Fonts.entryLine(20, weight: 400) + 10).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(i == choice ? .isSelected : [])
@@ -262,12 +261,10 @@ struct LoginView: View {
             ZStack {
                 ConceptBackground()
                 ScrollView(showsIndicators: false) {
-                    WeightedVStack(minHeight: root.size.height - 48, alignment: .center) {
+                    WeightedVStack(minHeight: root.size.height + root.safeAreaInsets.bottom - Fonts.androidInset(root.safeAreaInsets.bottom) - 48, alignment: .center) {
                         Color.clear.frame(height: max(16, (fullHeight * 290 / 874).rounded() - root.safeAreaInsets.top - 24))
                         EntryBrand(color: Color(hex: 0xFFF3F3F3))
-                        Text(L.s("entry_registration")).font(Fonts.entry(38, weight: 600))
-                            .lineSpacing(Fonts.entrySpacing(38, weight: 600, lineHeight: 1.07))
-                            .foregroundStyle(.white).multilineTextAlignment(.center).frame(maxWidth: .infinity)
+                        EntryText(text: L.s("entry_registration"), size: 38, weight: 600, alignment: .center).frame(maxWidth: .infinity)
                             .padding(.top, 20).accessibilityAddTraits(.isHeader)
                         VStack(spacing: 7) { provider(google: true); provider(google: false) }
                             .frame(width: min(343, max(0, root.size.width - 56))).padding(.top, 24)
@@ -278,8 +275,9 @@ struct LoginView: View {
                         }
                         .buttonStyle(EntryButtonStyle()).disabled(auth.busy).padding(.top, 8)
                     }
-                    .padding(.horizontal, 28).padding(.vertical, 24)
+                    .padding(.horizontal, 28).padding(.top, 24).padding(.bottom, 24 + Fonts.androidInset(root.safeAreaInsets.bottom))
                 }
+                .ignoresSafeArea(.container, edges: .bottom)
             }
         }
         .modifier(BackSwipe { if !auth.busy { editQuestion(1) } })
@@ -321,5 +319,52 @@ struct LoginView: View {
         .buttonStyle(EntryButtonStyle(fill: google ? .white : Color(hex: 0xFF3AA8FD),
                                       foreground: google ? Color(hex: 0xFF1F1F1F) : Color(hex: 0xFFF2F2F2), height: 60, size: 20))
         .disabled(auth.busy)
+    }
+}
+
+/// FigmaEntryTypography with a line height below the font's natural one: line pitch is
+/// size * lineHeight and only the first line keeps the full ascent (includeFontPadding=false).
+struct EntryText: View {
+    let text: String
+    let size: CGFloat
+    let weight: Int
+    var lineHeight: CGFloat = 1.07
+    var alignment: NSTextAlignment = .natural
+
+    var body: some View {
+        GreedyText(text: text, font: Fonts.entryUIFont(size, weight: weight), color: .white, pitch: size * lineHeight, alignment: alignment)
+            .padding(.top, max(0, Fonts.entryLine(size, weight: weight) - size * lineHeight))
+    }
+}
+
+/// Android TextView wrapping: greedy line breaks, without iOS's balancing of short last lines.
+struct GreedyText: UIViewRepresentable {
+    let text: String
+    let font: UIFont
+    var color: UIColor
+    var pitch: CGFloat? = nil
+    var alignment: NSTextAlignment = .natural
+    var kern: CGFloat = 0
+
+    func makeUIView(context: Context) -> UILabel {
+        let label = UILabel()
+        label.numberOfLines = 0
+        label.lineBreakMode = .byWordWrapping
+        label.lineBreakStrategy = []
+        label.clipsToBounds = false
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return label
+    }
+    func updateUIView(_ label: UILabel, context: Context) {
+        let style = NSMutableParagraphStyle()
+        if let pitch { style.minimumLineHeight = pitch; style.maximumLineHeight = pitch }
+        style.alignment = alignment; style.lineBreakMode = .byWordWrapping; style.lineBreakStrategy = []
+        label.attributedText = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: style, .kern: kern])
+        label.accessibilityLabel = text
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UILabel, context: Context) -> CGSize? {
+        let width = proposal.width ?? .greatestFiniteMagnitude
+        let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        return CGSize(width: proposal.width ?? size.width, height: size.height)
     }
 }

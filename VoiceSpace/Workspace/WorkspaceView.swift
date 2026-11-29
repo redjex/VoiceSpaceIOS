@@ -11,14 +11,14 @@ struct WorkspaceView: View {
     @State private var showImporter = false
     @State private var legal = false
     /// Header: 10 + 46 + 12; dock: 8 + (4 + 62 + 4) + 16 (dp == pt).
-    static let headerHeight: CGFloat = 68, footerHeight: CGFloat = 94
+    static let headerHeight: CGFloat = 70, footerHeight: CGFloat = 94
     @State private var glow: Double = 0
     @State private var recordReveal: CGFloat = 0
     @State private var navigationPosition: CGFloat = 0
 
     var body: some View {
         GeometryReader { root in
-            let insets = root.safeAreaInsets
+            let insets = root.safeAreaInsets, bottomInset = Fonts.androidInset(insets.bottom)
             ZStack(alignment: .top) {
                 background
                 ScrollViewReader { reader in
@@ -30,11 +30,11 @@ struct WorkspaceView: View {
                         }
                         .padding(.horizontal, 17)
                         .padding(.top, (model.tab == 3 && subPage == 0 ? insets.top : insets.top + Self.headerHeight) + pageTop)
-                        .padding(.bottom, insets.bottom + Self.footerHeight + 20)
+                        .padding(.bottom, bottomInset + Self.footerHeight + 20)
                         .id("\(model.tab)-\(subPage)")
                         .transition(.opacity)
                     }
-                    .mask(EdgeFade(top: model.tab == 3 && subPage == 0 ? insets.top : insets.top + Self.headerHeight, bottom: insets.bottom + Self.footerHeight))
+                    .mask(EdgeFade(top: model.tab == 3 && subPage == 0 ? insets.top : insets.top + Self.headerHeight, bottom: bottomInset + Self.footerHeight))
                     .onChange(of: model.transcript?.segments.count) { _, _ in
                         if model.tab == 1 && (model.recording || model.busy) { withAnimation { reader.scrollTo("bottom", anchor: .bottom) } }
                     }
@@ -45,7 +45,7 @@ struct WorkspaceView: View {
                     topBar.padding(.top, insets.top)
                         .frame(maxHeight: .infinity, alignment: .top)
                 }
-                footer(width: root.size.width).padding(.bottom, insets.bottom)
+                footer(width: root.size.width).padding(.bottom, bottomInset)
                     .frame(maxHeight: .infinity, alignment: .bottom)
             }
             .ignoresSafeArea()

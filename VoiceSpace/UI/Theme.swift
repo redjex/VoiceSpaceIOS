@@ -86,6 +86,9 @@ final class AppTheme: ObservableObject {
     var DIALOG_BUTTON: Color { Color(hex: light ? 0xFF1E8FE6 : 0xFF3AA8FD) }
 
     /// Workspace text (Matter): sp sizes follow the in-app text size.
+    func uiFont(_ size: CGFloat, bold: Bool) -> UIFont {
+        UIFont(name: bold ? "Matter-SemiBold" : "Matter-Regular", size: size * scale) ?? .systemFont(ofSize: size * scale)
+    }
     func font(_ size: CGFloat, bold: Bool) -> Font {
         .custom(bold ? "Matter-SemiBold" : "Matter-Regular", fixedSize: size * scale)
     }
@@ -96,11 +99,20 @@ enum Fonts {
     static func entry(_ size: CGFloat, weight: Int) -> Font {
         .custom(weight >= 600 ? "Matter-SemiBold" : weight >= 500 ? "Matter-Medium" : "Matter-Regular", fixedSize: size)
     }
-    static func entrySpacing(_ size: CGFloat, weight: Int, lineHeight: CGFloat) -> CGFloat {
-        guard lineHeight > 0, let font = UIFont(name: weight >= 600 ? "Matter-SemiBold" : weight >= 500 ? "Matter-Medium" : "Matter-Regular", size: size) else { return 0 }
-        return max(0, size * lineHeight - (font.ascender - font.descender))
+    static func entryUIFont(_ size: CGFloat, weight: Int) -> UIFont {
+        UIFont(name: weight >= 600 ? "Matter-SemiBold" : weight >= 500 ? "Matter-Medium" : "Matter-Regular", size: size) ?? .systemFont(ofSize: size)
+    }
+    /// Android's gesture navigation bar is 24dp; the home indicator area is 34pt but stays clear above 24.
+    static func androidInset(_ safeBottom: CGFloat) -> CGFloat { min(safeBottom, 24) }
+    /// Android single-line height with includeFontPadding=false: descent - ascent.
+    static func entryLine(_ size: CGFloat, weight: Int) -> CGFloat {
+        guard let font = UIFont(name: weight >= 600 ? "Matter-SemiBold" : weight >= 500 ? "Matter-Medium" : "Matter-Regular", size: size) else { return size }
+        return font.ascender - font.descender
     }
     /// Android "sans-serif" (Roboto), used by Material dialogs.
+    static func sansUI(_ size: CGFloat, medium: Bool = false) -> UIFont {
+        UIFont(name: medium ? "Roboto-Medium" : "Roboto-Regular", size: size) ?? .systemFont(ofSize: size)
+    }
     static func sans(_ size: CGFloat, medium: Bool = false) -> Font {
         .custom(medium ? "Roboto-Medium" : "Roboto-Regular", fixedSize: size)
     }
@@ -134,6 +146,8 @@ struct VSButtonStyle: ButtonStyle {
     var fill: Color? = nil
     var foreground: Color? = nil
     var horizontal: CGFloat = 18
+    /// LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+    var wide = false
     @ObservedObject var theme = AppTheme.shared
     @Environment(\.isEnabled) private var enabled
 
@@ -144,7 +158,7 @@ struct VSButtonStyle: ButtonStyle {
             .lineLimit(2)
             .multilineTextAlignment(.center)
             .padding(.horizontal, horizontal).padding(.vertical, 14)
-            .frame(minHeight: minHeight)
+            .frame(maxWidth: wide ? .infinity : nil, minHeight: minHeight)
             .background(RoundedRectangle(cornerRadius: 32).fill(fill ?? (primary ? theme.ACCENT : theme.SURFACE)))
             .overlay(RoundedRectangle(cornerRadius: 32).fill(configuration.isPressed ? (primary ? Color.white.opacity(0.16) : theme.RIPPLE) : .clear))
             .scaleEffect(configuration.isPressed && enabled && theme.motion ? 0.96 : 1)
