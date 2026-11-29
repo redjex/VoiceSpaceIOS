@@ -41,25 +41,54 @@ final class NemotronFrontend {
 
     /// Extracts an absolute range of frames without copying the recording. Last masked frame is zero.
     func extract(_ audio: [Float], firstFrame: Int, frames: Int) throws -> [Float] {
-        let fft = Self.fft, window = Self.window
+        try extract(audio, firstSample: 0, samples: Int64(audio.count), firstFrame: Int64(firstFrame), frames: frames)
+    }
+
+    /// Read only the requested STFT windows (PCM16 LE at dataOffset), including the preceding preemphasis sample.
+    func extract(_ pcm: FileHandle, dataOffset: Int, samples: Int64, firstFrame: Int64, frames: Int) throws -> [Float] {
+        let hop = Int64(Self.hop), half = Int64(Self.window / 2)
+        let first = max(0, firstFrame * hop - half - 1)
+        let end = min(samples, (firstFrame + Int64(frames) - 1) * hop + half)
+        var audio = [Float](repeating: 0, count: Int(max(0, end - first)))
+        if !audio.isEmpty {
+            try pcm.seek(toOffset: UInt64(Int64(dataOffset) + first * 2))
+            let data = try pcm.read(upToCount: audio.count * 2) ?? Data()
+            guard data.count == audio.count * 2 else { throw VoiceSpaceError("Truncated PCM audio") }
+            data.withUnsafeBytes { raw in
+                let values = raw.bindMemory(to: Int16.self)
+                for i in 0..<audio.count { audio[i] = Float(Int16(littleEndian: values[i])) / 32768 }
+            }
+        }
+        return try extract(audio, firstSample: first, samples: samples, firstFrame: firstFrame, frames: frames)
+    }
+
+    private func extract(_ audio: [Float], firstSample: Int64, samples: Int64, firstFrame: Int64, frames: Int) throws -> [Float] {
+        let fft = Self.fft, window = Self.window, hop = Int64(Self.hop)
         var result = [Float](repeating: 0, count: frames * Self.mels)
+        let valid = Int(max(0, min(Int64(frames), samples / hop - firstFrame)))
+        if valid == 0 { return result }
+        // Preemphasis happens before constant padding, including at recording boundaries. Once per sample.
+        let from = max(0, firstFrame * hop - Int64(window / 2))
+        let to = min(samples, (firstFrame + Int64(valid) - 1) * hop + Int64(window / 2))
+        var emphasized = [Float](repeating: 0, count: Int(to - from))
+        var i = Int(from - firstSample)
+        for n in 0..<emphasized.count {
+            if n & 4095 == 0 { try Task.checkCancellation() }
+            let sample = from + Int64(n) == 0 ? audio[0] : audio[i] - 0.97 * audio[i - 1]
+            guard sample.isFinite else { throw VoiceSpaceError("Non-finite audio sample") }
+            emphasized[n] = sample
+            i += 1
+        }
         var re = [Double](repeating: 0, count: fft), im = re
         var power = [Double](repeating: 0, count: Self.bins)
-        let validFrames = audio.count / Self.hop
-        for f in 0..<frames {
-            try Task.checkCancellation()
-            let absolute = firstFrame + f
-            if absolute >= validFrames { continue }
-            for i in 0..<fft { re[i] = 0; im[i] = 0 }
-            let start = absolute * Self.hop - fft / 2
-            for j in ((fft - window) / 2)..<((fft + window) / 2) {
-                let i = start + j
-                // Preemphasis happens before constant padding, including at recording boundaries.
-                if i >= 0 && i < audio.count {
-                    let sample = i == 0 ? audio[0] : audio[i] - 0.97 * audio[i - 1]
-                    guard sample.isFinite else { throw VoiceSpaceError("Non-finite audio sample") }
-                    re[j] = Double(sample) * windowValues[j]
-                }
+        for f in 0..<valid {
+            if f & 31 == 0 { try Task.checkCancellation() }
+            for k in 0..<fft { re[k] = 0; im[k] = 0 }
+            let start = (firstFrame + Int64(f)) * hop - Int64(fft / 2) - from
+            let lo = Int(max(Int64((fft - window) / 2), -start)), hi = Int(min(Int64((fft + window) / 2), Int64(emphasized.count) - start))
+            if lo < hi {
+                var src = Int(start) + lo
+                for j in lo..<hi { re[j] = Double(emphasized[src]) * windowValues[j]; src += 1 }
             }
             Self.fft(&re, &im)
             for k in 0..<Self.bins { power[k] = re[k] * re[k] + im[k] * im[k] }

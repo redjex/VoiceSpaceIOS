@@ -25,12 +25,14 @@ final class GigaAmRecognizer {
             return path
         }
         try Self.readVocabulary(required("v3_e2e_rnnt_vocab.txt"), into: &vocab, blank: &blank)
-        let options = try OrtSessionOptions(intraThreads: 2, interThreads: 1, sequential: true)
+        let options = try OrtSessionOptions(intraThreads: Self.encoderThreads(), interThreads: 1, sequential: true)
+        // Predictor and joint are tiny and called per step: extra workers only add wake-ups and spinning.
+        let small = try OrtSessionOptions(intraThreads: 1, interThreads: 1, sequential: true)
         let encoderName = fm.fileExists(atPath: modelDirectory.appendingPathComponent("v3_e2e_rnnt_encoder.int8.onnx").path)
             ? "v3_e2e_rnnt_encoder.int8.onnx" : "v3_e2e_rnnt_encoder.onnx"
         encoder = try OrtSession(path: required(encoderName), options: options)
-        decoder = try OrtSession(path: required("v3_e2e_rnnt_decoder.onnx"), options: options)
-        joint = try OrtSession(path: required("v3_e2e_rnnt_joint.onnx"), options: options)
+        decoder = try OrtSession(path: required("v3_e2e_rnnt_decoder.onnx"), options: small)
+        joint = try OrtSession(path: required("v3_e2e_rnnt_joint.onnx"), options: small)
         try Self.requireNames(encoder, ["audio_signal", "length"], ["encoded", "encoded_len"])
         try Self.requireNames(decoder, ["x", "h.1", "c.1"], ["dec", "h", "c"])
         try Self.requireNames(joint, ["enc", "dec"], ["joint"])
@@ -49,7 +51,7 @@ final class GigaAmRecognizer {
         var start = 0
         while start < audio.count {
             try Task.checkCancellation()
-            let end = try Self.chooseEnd(audio, start: start)
+            let end = try AsrBoundary.offlineEnd(audio, start: start)
             progress?("GigaAM: \(Int64(start) * 100 / Int64(audio.count))%")
             // Conservative measured-signal guard only: below ~-100 dBFS RMS
             // AND ~-90 dBFS peak. Not a speech detector, no synthetic transcript.
@@ -93,14 +95,15 @@ final class GigaAmRecognizer {
         var prediction = try predict(blank, h: [Float](repeating: 0, count: Self.hidden), c: [Float](repeating: 0, count: Self.hidden))
         var emissions: [(token: String, frame: Int)] = []
         var frame = [Float](repeating: 0, count: 768)
+        var last = -1
         for t in 0..<validSteps {
             try Task.checkCancellation()
             for c in 0..<768 { frame[c] = values[c * steps + t] }
             // Public adapter default: at most three nonblank tokens per frame.
             for _ in 0..<3 {
-                let token = try join(frame, prediction.dec)
+                let token = try join(frame, prediction.dec, blankBias: Self.blankBias(samples: samples, frame: t, lastEmission: last))
                 if token == blank { break } // Keep prediction + recurrent state cached on blank.
-                emissions.append((vocab[token]!, t))
+                emissions.append((vocab[token]!, t)); last = t
                 // Commit h/c only on emission, and consume the emitted token.
                 prediction = try predict(token, h: prediction.h, c: prediction.c)
             }
@@ -120,14 +123,31 @@ final class GigaAmRecognizer {
         return (dec, nh, nc)
     }
 
-    private func join(_ enc: [Float], _ dec: [Float]) throws -> Int {
+    /// Greedy only. Inside running speech (a token in the last 200 ms) on windows over the live cap,
+    /// prefer advancing over one more uncertain token. The first token after a pause is never biased.
+    static func blankBias(samples: Int, frame: Int, lastEmission: Int) -> Float {
+        samples > AsrBoundary.liveMax && lastEmission >= 0 && frame - lastEmission < 5 ? 0.75 : 0
+    }
+
+    /// Encoder workers: performance cores (all cores when unknown), leaving two for the system, clamped to 2..4.
+    static func encoderThreads() -> Int {
+        var value: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        let cores = ProcessInfo.processInfo.activeProcessorCount
+        let fast = sysctlbyname("hw.perflevel0.physicalcpu", &value, &size, nil, 0) == 0 && value > 0 ? Int(value) : cores
+        return max(2, min(4, min(fast, cores - 2)))
+    }
+
+    private func join(_ enc: [Float], _ dec: [Float], blankBias: Float) throws -> Int {
         try Task.checkCancellation()
         // Decoder dec is [1,1,320]; transpose to [1,320,1] leaves flattened data unchanged.
         let result = try joint.run(["enc": OrtTensor(floats: enc, shape: [1, 768, 1]),
                                     "dec": OrtTensor(floats: dec, shape: [1, Int64(Self.hidden), 1])], outputs: ["joint"])
-        guard let logits = try result["joint"]?.floats(), logits.count == vocab.count else {
+        guard var logits = try result["joint"]?.floats(), logits.count == vocab.count else {
             throw VoiceSpaceError("Expected 1025 RNNT classes")
         }
+        // Modest preference for advancing the frame without emitting; see blankBias.
+        logits[blank] += blankBias
         var best = 0
         for i in 0..<logits.count {
             guard logits[i].isFinite else { throw VoiceSpaceError("Nonfinite RNNT logits") }
@@ -158,21 +178,6 @@ final class GigaAmRecognizer {
             }
         }
         flush()
-    }
-
-    static func chooseEnd(_ audio: [Float], start: Int) throws -> Int {
-        if audio.count - start <= maxChunk { return audio.count }
-        let limit = start + maxChunk
-        var best = limit
-        var minimum = Double.infinity
-        // 100 ms RMS windows every 10 ms; choose their midpoint as the cut.
-        for p in stride(from: limit - 3 * rate, through: limit - 1600, by: 160) {
-            try Task.checkCancellation()
-            var energy = 0.0
-            for i in p..<(p + 1600) { energy += Double(audio[i]) * Double(audio[i]) }
-            if energy <= minimum { minimum = energy; best = p + 800 }
-        }
-        return best
     }
 
     private static func readVocabulary(_ path: String, into vocab: inout [String?], blank: inout Int) throws {

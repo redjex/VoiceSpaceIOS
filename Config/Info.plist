@@ -46,6 +46,7 @@
 	<array>
 		<string>matter_medium.ttf</string>
 		<string>matter_regular.ttf</string>
+		<string>matter_semibold.ttf</string>
 		<string>Roboto-Regular.ttf</string>
 		<string>Roboto-Medium.ttf</string>
 	</array>

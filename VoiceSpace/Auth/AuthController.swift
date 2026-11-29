@@ -56,6 +56,12 @@ final class AuthController: NSObject, ObservableObject {
         }
     }
 
+    /// A failed network request must not discard a browser approval or an existing session.
+    func retry(_ provider: String) {
+        let state = (try? client.load()) ?? AuthState()
+        if state.requestId != nil || state.token != nil { restore() } else { begin(provider) }
+    }
+
     func restore() {
         guard resumed, configured else { return }
         execute { [client] in
@@ -77,12 +83,15 @@ final class AuthController: NSObject, ObservableObject {
                 }
                 state = AuthState(token: token)
                 try client.save(state)
+                // Identity comes from a successful server exchange (no extra /me round trip).
+                if let exchanged = AuthUser(json: result["user"]) {
+                    return { self.waiting = false; self.user = exchanged; self.signedOut = false }
+                }
             }
             guard let token = state.token else { return { self.markSignedOut() } }
             do {
                 let me = try await client.request("/me", body: nil, token: token)
-                guard let user = me["user"] as? [String: Any] else { throw AuthError("invalid_response") }
-                let signed = AuthUser(id: user["id"] as? String ?? "", name: user["name"] as? String ?? "VoiceSpace")
+                guard let signed = AuthUser(json: me["user"]) else { throw AuthError("invalid_response") }
                 return { self.waiting = false; self.user = signed; self.signedOut = false }
             } catch let error as AuthError {
                 if error.code == "unauthorized" { client.clear() }
@@ -156,13 +165,13 @@ final class AuthController: NSObject, ObservableObject {
 
     static func message(_ code: String) -> String {
         switch code {
-        case "cancelled": return "Вход отменён. Можно попробовать снова."
-        case "expired", "invalid_request": return "Время входа истекло. Начните заново."
-        case "unauthorized": return "Сессия истекла. Войдите снова."
-        case "provider_failed": return "Провайдер не подтвердил вход. Попробуйте ещё раз."
-        case "browser_unavailable": return "Не удалось открыть браузер."
-        case "storage_error": return "Не удалось безопасно сохранить вход на устройстве."
-        default: return "Не удалось связаться с сервером. Проверьте подключение и повторите попытку."
+        case "cancelled": return L.s("entry_error_cancelled")
+        case "expired", "invalid_request": return L.s("entry_error_expired")
+        case "unauthorized": return L.s("entry_error_unauthorized")
+        case "provider_failed": return L.s("entry_error_provider")
+        case "browser_unavailable": return L.s("entry_error_browser")
+        case "storage_error": return L.s("entry_error_storage")
+        default: return L.s("entry_error_connection")
         }
     }
 }

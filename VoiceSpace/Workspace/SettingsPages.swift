@@ -1,0 +1,408 @@
+import SwiftUI
+
+/// In-app pages behind the Settings and Home menu rows (Android SettingsPages).
+struct SettingsPages {
+    static let costs = 1, support = 2, appearance = 3, privacy = 4, faq = 5, background = 6
+    @ObservedObject var model: WorkspaceModel
+    let workspace: WorkspaceView
+    @Binding var legal: Bool
+    private var theme: AppTheme { AppTheme.shared }
+
+    init(model: WorkspaceModel, workspace: WorkspaceView, legal: Binding<Bool>) {
+        self.model = model; self.workspace = workspace; _legal = legal
+    }
+
+    func header(_ which: Int) -> some View {
+        let title = which == Self.costs ? "ws_api_costs" : which == Self.support ? "ws_support" : which == Self.appearance ? "ws_appearance"
+            : which == Self.privacy ? "ws_privacy" : which == Self.background ? "ws_background" : "ws_faq_title"
+        return HStack(spacing: 0) {
+            Button { workspace.closePage() } label: {
+                Icon(name: "settings_ic_back", tint: theme.INK).padding(.leading, 10).padding(.trailing, 12).padding(.vertical, 11)
+                    .frame(width: 46, height: 46).background(Circle().fill(theme.SURFACE)).contentShape(Circle())
+            }
+            .buttonStyle(PillPressStyle())
+            .accessibilityLabel(L.s("set_back"))
+            Text(L.s(title)).font(theme.font(22, bold: true)).foregroundStyle(theme.INK).padding(.leading, 14)
+                .frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    @ViewBuilder func page(_ which: Int) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            switch which {
+            case Self.costs: costs
+            case Self.support: support
+            case Self.appearance: AppearancePage()
+            case Self.privacy: privacy
+            case Self.background: BackgroundPage()
+            default: faq
+            }
+        }
+    }
+
+    private var costs: some View {
+        Group {
+            note("set_costs_note_title", "set_costs_note_body")
+            section("set_costs_now", first: false)
+            card {
+                item(icon("settings_ic_device"), L.s("set_on_device"), L.s("set_costs_on_device_sub"))
+                CardDivider()
+                modelsRow
+            }
+            section("set_costs_later")
+            card {
+                item(icon("settings_ic_card", available: false), L.s("set_costs_paid_api"), nil, available: false)
+                CardDivider()
+                item(icon("settings_ic_chart", available: false), L.s("set_costs_tracking"), nil, available: false)
+            }
+        }
+    }
+
+    private var support: some View {
+        Group {
+            section("set_support_help", first: true)
+            card {
+                item(icon("settings_ic_download"), L.s("set_support_models"), L.s("set_models_download_sub", L.s("ws_models")), action: { model.models() })
+                CardDivider()
+                item(icon("settings_ic_cancel"), L.s("set_support_cancel"), L.s("set_support_cancel_sub", L.s("ws_cancel_processing")))
+                CardDivider()
+                item(icon("figma_crown", inset: 6), L.s("ws_faq_title"), L.s("set_support_guide_sub"), action: { workspace.openPage(Self.faq) })
+            }
+            section("set_support_contact")
+            card { item(icon("figma_support", inset: 10, available: false), L.s("set_support_request"), nil, available: false) }
+            section("set_about")
+            card {
+                item(icon("settings_ic_file"), L.s("op_licenses"), L.s("set_legal_sub"), action: { legal = true })
+                CardDivider()
+                item(icon("settings_ic_info"), L.s("set_version"), Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.2")
+            }
+        }
+    }
+
+    private var privacy: some View {
+        Group {
+            note("set_privacy_note_title", "set_privacy_note_body")
+            section("set_privacy_how", first: false)
+            card {
+                item(icon("settings_ic_device"), L.s("set_on_device"), L.s("set_privacy_local_sub"))
+                CardDivider()
+                item(icon("settings_ic_download"), L.s("set_privacy_network"), L.s("set_privacy_network_sub"))
+            }
+            section("set_privacy_remember")
+            card {
+                item(icon("settings_ic_trash"), L.s("set_privacy_delete"), L.s("set_privacy_delete_sub"))
+                CardDivider()
+                item(icon("settings_ic_lock"), L.s("set_privacy_access"), L.s("set_privacy_access_sub"))
+            }
+        }
+    }
+
+    private var faq: some View {
+        Group {
+            section("set_faq_steps", first: true)
+            card {
+                step(1, L.s("set_faq_step1"), L.s("set_models_download_sub", L.s("ws_models"))) { model.models() }
+                CardDivider()
+                step(2, L.s("set_faq_step2"), L.s("set_faq_step2_sub", L.s("ws_try"), L.s("ws_live_chat")), nil)
+                CardDivider()
+                step(3, L.s("set_faq_step3"), L.s("set_faq_step3_sub", L.s("ws_library")), nil)
+            }
+            section("set_faq_more")
+            card {
+                item(icon("ic_lucide_upload"), L.s("set_faq_library", L.s("ws_library")), L.s("set_faq_library_sub"))
+                CardDivider()
+                item(icon("figma_members", inset: 6), L.s("set_faq_speakers"), L.s("set_faq_speakers_sub"))
+                CardDivider()
+                item(icon("settings_ic_cancel"), L.s("set_faq_cancel"), L.s("set_faq_cancel_sub"))
+            }
+        }
+    }
+
+    private var modelsRow: some View {
+        item(icon("settings_ic_download"), L.s("set_models_row"), L.s("set_models_row_sub", L.s("ws_models")), action: { model.models() })
+    }
+
+    // MARK: Building blocks
+
+    func note(_ title: String, _ body: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(L.s(title)).font(theme.font(20, bold: true)).foregroundStyle(theme.INK).accessibilityAddTraits(.isHeader)
+            Text(L.s(body)).font(theme.font(15, bold: false)).foregroundStyle(theme.MUTED).fixedSize(horizontal: false, vertical: true).padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 20)
+        .background(RoundedRectangle(cornerRadius: 40).fill(theme.SURFACE))
+        .padding(.bottom, 10)
+    }
+
+    func section(_ title: String, first: Bool = false) -> some View {
+        Text(L.s(title)).font(theme.font(15, bold: true)).foregroundStyle(theme.MUTED)
+            .padding(.horizontal, 20).padding(.top, first ? 4 : 12).padding(.bottom, 8).accessibilityAddTraits(.isHeader)
+    }
+
+    func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        SettingsCard { content() }.padding(.bottom, 10)
+    }
+
+    func icon(_ name: String, inset: CGFloat = 13, available: Bool = true) -> some View {
+        let tinted = !name.hasPrefix("figma_")
+        return Badge(image: name, inset: inset, fill: available ? theme.ACCENT : theme.OFF,
+                     tint: tinted ? (!available && theme.light ? theme.MUTED : .white) : (!available && theme.light ? theme.MUTED : nil),
+                     imageOpacity: available ? 1 : 115.0 / 255)
+    }
+
+    func item<Leading: View>(_ badge: Leading, _ title: String, _ subtitle: String?, available: Bool = true, action: (() -> Void)? = nil) -> some View {
+        Group {
+            if let action {
+                Button(action: action) { itemBody(badge, title, subtitle, available: available, chevron: true) }.buttonStyle(RowPressStyle())
+            } else { itemBody(badge, title, subtitle, available: available, chevron: false).accessibilityElement(children: .combine) }
+        }
+    }
+
+    private func itemBody<Leading: View>(_ badge: Leading, _ title: String, _ subtitle: String?, available: Bool, chevron: Bool) -> some View {
+        HStack(spacing: 0) {
+            badge.frame(width: 50, height: 50)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title).font(theme.font(17, bold: true)).foregroundStyle(available ? theme.INK : theme.MUTED).fixedSize(horizontal: false, vertical: true)
+                if let subtitle { Text(subtitle).font(theme.font(15, bold: false)).foregroundStyle(theme.MUTED).fixedSize(horizontal: false, vertical: true) }
+                if !available {
+                    Text(L.s("set_unavailable")).font(theme.font(12, bold: true)).foregroundStyle(theme.MUTED)
+                        .padding(.horizontal, 9).padding(.vertical, 4).background(RoundedRectangle(cornerRadius: 12).fill(theme.OFF)).padding(.top, 5)
+                }
+            }
+            .padding(.leading, 22).padding(.trailing, 4).frame(maxWidth: .infinity, alignment: .leading)
+            if chevron { Chevron() }
+        }
+        .padding(.leading, 20).padding(.trailing, 14).padding(.vertical, 7)
+        .frame(minHeight: 74).contentShape(Rectangle())
+    }
+
+    private func step(_ number: Int, _ title: String, _ subtitle: String, _ action: (() -> Void)?) -> some View {
+        item(Text("\(number)").font(.custom("Matter-SemiBold", fixedSize: 24)).foregroundStyle(theme.ON)
+                .frame(width: 50, height: 50).background(RoundedRectangle(cornerRadius: 25).fill(theme.ACCENT)).accessibilityHidden(true),
+             title, subtitle, action: action)
+            .accessibilityLabel(L.s("set_row_description", L.s("set_step", number), title))
+    }
+}
+
+/// A 50 x 30 switch track (SettingsPages.toggle).
+struct ToggleTrack: View {
+    let on: Bool
+    var body: some View {
+        ZStack(alignment: on ? .trailing : .leading) {
+            RoundedRectangle(cornerRadius: 15).fill(on ? AppTheme.shared.ACCENT : AppTheme.shared.OFF)
+            Circle().fill(.white).frame(width: 24, height: 24).padding(.horizontal, 3)
+        }
+        .frame(width: 50, height: 30)
+    }
+}
+
+struct BackgroundPage: View {
+    @ObservedObject var theme = AppTheme.shared
+    @State private var record = BackgroundRecording.enabled
+
+    var body: some View {
+        let pages = SettingsPagesBlocks()
+        VStack(alignment: .leading, spacing: 0) {
+            pages.note("set_bg_note_title", "set_bg_note_body")
+            pages.section("set_bg_section")
+            SettingsCard {
+                Button { record.toggle(); BackgroundRecording.enabled = record } label: {
+                    pages.toggleRow(icon: "ic_lucide_mic", title: "set_bg_record", subtitle: "set_bg_record_sub", on: record, available: true)
+                }
+                .buttonStyle(RowPressStyle())
+                .accessibilityLabel(L.s("set_row_description", L.s("set_bg_record"), L.s(record ? "set_on" : "set_off")))
+                CardDivider()
+                // iOS has no drawing over other apps: the floating button is not available.
+                pages.toggleRow(icon: "settings_ic_device", title: "set_bg_overlay", subtitle: "set_bg_overlay_sub", on: false, available: false)
+                    .accessibilityElement(children: .combine)
+            }
+            .padding(.bottom, 10)
+        }
+    }
+}
+
+/// Shared blocks for pages that keep their own state.
+struct SettingsPagesBlocks {
+    private var theme: AppTheme { AppTheme.shared }
+
+    func note(_ title: String, _ body: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(L.s(title)).font(theme.font(20, bold: true)).foregroundStyle(theme.INK)
+            Text(L.s(body)).font(theme.font(15, bold: false)).foregroundStyle(theme.MUTED).fixedSize(horizontal: false, vertical: true).padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 20)
+        .background(RoundedRectangle(cornerRadius: 40).fill(theme.SURFACE))
+        .padding(.bottom, 10)
+    }
+
+    func section(_ title: String, first: Bool = false) -> some View {
+        Text(L.s(title)).font(theme.font(15, bold: true)).foregroundStyle(theme.MUTED)
+            .padding(.horizontal, 20).padding(.top, first ? 4 : 12).padding(.bottom, 8).accessibilityAddTraits(.isHeader)
+    }
+
+    func toggleRow(icon: String, title: String, subtitle: String, on: Bool, available: Bool) -> some View {
+        HStack(spacing: 0) {
+            Badge(image: icon, inset: 13, fill: available ? theme.ACCENT : theme.OFF, tint: !available && theme.light ? theme.MUTED : .white,
+                  imageOpacity: available ? 1 : 115.0 / 255)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(L.s(title)).font(theme.font(17, bold: true)).foregroundStyle(available ? theme.INK : theme.MUTED).fixedSize(horizontal: false, vertical: true)
+                Text(L.s(subtitle)).font(theme.font(15, bold: false)).foregroundStyle(theme.MUTED).fixedSize(horizontal: false, vertical: true)
+                if !available {
+                    Text(L.s("set_unavailable")).font(theme.font(12, bold: true)).foregroundStyle(theme.MUTED)
+                        .padding(.horizontal, 9).padding(.vertical, 4).background(RoundedRectangle(cornerRadius: 12).fill(theme.OFF)).padding(.top, 5)
+                }
+            }
+            .padding(.leading, 22).padding(.trailing, 4).frame(maxWidth: .infinity, alignment: .leading)
+            if available { ToggleTrack(on: on) }
+        }
+        .padding(.leading, 20).padding(.trailing, 14).padding(.vertical, 7)
+        .frame(minHeight: 74).contentShape(Rectangle())
+    }
+}
+
+struct AppearancePage: View {
+    @ObservedObject var theme = AppTheme.shared
+
+    var body: some View {
+        let blocks = SettingsPagesBlocks()
+        VStack(alignment: .leading, spacing: 0) {
+            blocks.section("set_theme", first: true)
+            SettingsCard {
+                themeRow("settings_theme_moon", "set_theme_dark", light: false)
+                CardDivider()
+                themeRow("settings_theme_sun", "set_theme_light", light: true)
+            }
+            .padding(.bottom, 10)
+            blocks.section("set_colors")
+            SettingsCard {
+                choice("set_accent") {
+                    let names = ["set_color_blue", "set_color_violet", "set_color_green", "set_color_orange", "set_color_pink", "set_color_teal"]
+                    ForEach(0..<AppTheme.accents.count, id: \.self) { i in
+                        swatch(AppTheme.accents[i], current: theme.accent == i, name: L.s(names[i])) { theme.setAccent(i) }
+                    }
+                }
+                CardDivider()
+                choice("set_background") {
+                    let names = theme.light ? ["set_tone_standard", "set_tone_warm", "set_tone_cool"] : ["set_tone_standard", "set_tone_black", "set_tone_navy"]
+                    ForEach(0..<AppTheme.tones, id: \.self) { i in
+                        swatch(AppTheme.background(light: theme.light, index: i), current: theme.tone == i, name: L.s(names[i])) { theme.setTone(i) }
+                    }
+                }
+            }
+            .padding(.bottom, 10)
+            blocks.section("set_text_motion")
+            SettingsCard {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(L.s("set_text_size")).font(theme.font(17, bold: true)).foregroundStyle(theme.INK).accessibilityAddTraits(.isHeader)
+                    HStack(spacing: 0) {
+                        let names = ["set_size_small", "set_size_normal", "set_size_large", "set_size_xlarge"]
+                        ForEach(0..<AppTheme.textScales.count, id: \.self) { i in
+                            Button { theme.setText(i) } label: {
+                                Text("A").font(.custom("Matter-SemiBold", fixedSize: CGFloat(13 + i * 3)))
+                                    .foregroundStyle(theme.text == i ? theme.ON : theme.INK)
+                                    .frame(maxWidth: .infinity, minHeight: 40)
+                                    .background(RoundedRectangle(cornerRadius: 20).fill(theme.text == i ? theme.ACCENT : .clear))
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(theme.text == i ? L.s("ws_selected_destination", L.s(names[i])) : L.s(names[i]))
+                        }
+                    }
+                    .padding(2).background(RoundedRectangle(cornerRadius: 22).fill(theme.OFF)).padding(.top, 10)
+                }
+                .padding(.leading, 20).padding(.trailing, 14).padding(.vertical, 12)
+                CardDivider()
+                Button { theme.setAnimations(!theme.animations) } label: {
+                    blocks.toggleRow(icon: "settings_ic_sparkle", title: "set_animations", subtitle: "set_animations_sub", on: theme.animations, available: true)
+                }
+                .buttonStyle(RowPressStyle())
+                .accessibilityLabel(L.s("set_row_description", L.s("set_animations"), L.s(theme.animations ? "set_on" : "set_off")))
+            }
+            .padding(.bottom, 10)
+        }
+    }
+
+    private func themeRow(_ icon: String, _ title: String, light: Bool) -> some View {
+        let current = theme.light == light
+        return Button { theme.setLight(light) } label: {
+            HStack(spacing: 0) {
+                Badge(image: icon, inset: 11, fill: theme.ACCENT, tint: .white)
+                Text(L.s(title)).font(theme.font(17, bold: true)).foregroundStyle(theme.INK)
+                    .padding(.leading, 22).padding(.trailing, 4).frame(maxWidth: .infinity, alignment: .leading)
+                Icon(name: "ic_nav_done", tint: theme.ACCENT).frame(width: 24, height: 24).opacity(current ? 1 : 0)
+            }
+            .padding(.leading, 20).padding(.trailing, 14).padding(.vertical, 7).frame(minHeight: 74).contentShape(Rectangle())
+        }
+        .buttonStyle(RowPressStyle())
+        .accessibilityLabel(current ? L.s("ws_selected_destination", L.s(title)) : L.s(title))
+    }
+
+    private func choice<Content: View>(_ title: String, @ViewBuilder _ options: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(L.s(title)).font(theme.font(17, bold: true)).foregroundStyle(theme.INK).accessibilityAddTraits(.isHeader)
+            HStack(spacing: 10) { options() }.padding(.top, 10)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, 20).padding(.trailing, 14).padding(.vertical, 12)
+    }
+
+    private func swatch(_ color: UInt32, current: Bool, name: String, action: @escaping () -> Void) -> some View {
+        let luminance = ((Int(color >> 16 & 255) * 3 + Int(color >> 8 & 255) * 6 + Int(color & 255)) / 10)
+        return Button(action: action) {
+            Icon(name: "settings_ic_check", tint: luminance > 170 ? Color(hex: 0xFF1C1C1E) : .white).opacity(current ? 1 : 0).padding(9)
+                .frame(width: 36, height: 36)
+                .background(Circle().fill(Color(hex: color)))
+                .overlay(Circle().strokeBorder(theme.STROKE, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(current ? L.s("ws_selected_destination", name) : name)
+    }
+}
+
+/// Bottom sheet with the app notice, data handling and bundled licence texts.
+struct LegalSheet: View {
+    @ObservedObject var theme = AppTheme.shared
+    private static let files = ["gigaam-MIT", "nemotron-OpenMDW-1.1", "onnxruntime-MIT", "Apache-2.0", "roboto-OFL"]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Capsule().fill(theme.STROKE).frame(width: 40, height: 4).padding(.top, 10)
+            Text(L.s("set_legal_title")).font(theme.font(22, bold: true)).foregroundStyle(theme.INK)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 12)
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 10) {
+                    card("set_legal_app_title", [L.s("set_legal_app_1", Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.2"),
+                                                 L.s("set_legal_app_2"), L.s("set_legal_app_3")])
+                    card("set_legal_data_title", (1...6).map { L.s("set_legal_data_\($0)") })
+                    card("set_legal_models_title", (1...4).map { L.s("set_legal_models_\($0)") })
+                    card("set_legal_parts_title", [L.s("set_legal_parts_1")])
+                    let texts = Self.files.compactMap { Bundle.main.url(forResource: $0, withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) } }
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    if !texts.isEmpty { card("set_legal_texts_title", [texts.joined(separator: "\n\n———\n\n")], size: 12, selectable: true) }
+                }
+                .padding(.horizontal, 17).padding(.top, 2).padding(.bottom, 40)
+            }
+        }
+        .background(theme.BG)
+        .presentationDetents([.fraction(0.78)])
+        .presentationCornerRadius(32)
+        .presentationDragIndicator(.hidden)
+        .preferredColorScheme(theme.light ? .light : .dark)
+    }
+
+    private func card(_ title: String, _ paragraphs: [String], size: CGFloat = 15, selectable: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L.s(title)).font(theme.font(17, bold: true)).foregroundStyle(theme.INK).accessibilityAddTraits(.isHeader)
+            ForEach(Array(paragraphs.enumerated()), id: \.offset) { _, text in
+                let view = Text(text).font(theme.font(size, bold: false)).foregroundStyle(theme.MUTED).lineSpacing(size * 0.18)
+                    .fixedSize(horizontal: false, vertical: true)
+                if selectable { view.textSelection(.enabled) } else { view }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 18)
+        .background(RoundedRectangle(cornerRadius: 28).fill(theme.SURFACE))
+    }
+}

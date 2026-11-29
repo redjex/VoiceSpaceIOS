@@ -22,6 +22,7 @@ final class PcmRecorder {
     var isRecording: Bool { lock.withLock { running } }
     var elapsedMs: Int64 { lock.withLock { samples * 1000 / 16000 } }
     var amplitude: Float { lock.withLock { level } }
+    var samplesAvailable: Int64 { lock.withLock { samples } }
 
     func start(_ url: URL) throws {
         guard !isRecording else { throw VoiceSpaceError("Already recording") }
@@ -35,7 +36,8 @@ final class PcmRecorder {
               let converter = AVAudioConverter(from: source, to: output) else {
             throw VoiceSpaceError("Microphone unavailable")
         }
-        FileManager.default.createFile(atPath: url.path, contents: Data(count: 44),
+        // Both model workers may open the file as soon as start returns.
+        FileManager.default.createFile(atPath: url.path, contents: Self.header(0),
                                        attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
         let file = try FileHandle(forWritingTo: url)
         try file.seekToEnd()

@@ -7,95 +7,87 @@ struct VoiceSpaceApp: App {
     }
 }
 
-/// Server-independent default: opens the local library. Login is reachable from the menu.
+/// MainActivity routing: questions (once) → registration → account workspace.
 @MainActor
 struct RootView: View {
-    enum Screen: Equatable { case local, onboarding, login, account(AuthUser) }
+    enum Screen: Equatable { case checking, onboarding(Int), login, workspace(AuthUser) }
 
     @StateObject private var auth = AuthController()
-    @State private var screen: Screen = .local
+    @ObservedObject private var theme = AppTheme.shared
+    @State private var screen: Screen = .checking
     @State private var workspace: WorkspaceModel?
     @State private var failure: String?
-    @AppStorage("onboarding.complete") private var onboardingComplete = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Group {
             switch screen {
-            case .local, .account:
-                if let workspace {
-                    WorkspaceView(model: workspace, account: accountAction)
-                } else {
-                    VStack(spacing: 12) {
-                        Text(failure ?? "Открываем записи…").foregroundStyle(Theme.muted).multilineTextAlignment(.center)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.bg).padding()
-                }
-            case .onboarding:
-                OnboardingView { onboardingComplete = true; screen = .login }
+            case .checking:
+                ZStack { Color(hex: 0xFF1D1D1D).ignoresSafeArea(); ProgressView().tint(Color(hex: 0xFF3AA8FD)).controlSize(.large) }
+            case .onboarding(let page):
+                OnboardingView(page: page) { screen = .login }.id(page)
             case .login:
-                LoginView(auth: auth) { screen = .local }
+                LoginView(auth: auth) { page in screen = .onboarding(page) }
+            case .workspace:
+                if let workspace { WorkspaceView(model: workspace) } else {
+                    Text(failure ?? L.s("op_opening_recordings")).foregroundStyle(theme.MUTED)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity).background(theme.BG)
+                }
             }
         }
-        .task(id: screen) { openWorkspace() }
-        #if DEBUG
-        // Debug-only entry for UI checks: -VSScreen onboarding|login, -VSOpen <recording id>
-        .onAppear {
-            switch UserDefaults.standard.string(forKey: "VSScreen") {
-            case "onboarding": screen = .onboarding
-            case "login": screen = .login
-            default: break
-            }
-        }
-        #endif
+        .id(theme.language)
+        .onAppear(perform: start)
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { workspace?.sceneBackgrounded() }
-            if screen == .login { phase == .active ? auth.resume() : auth.pause() }
+            if case .workspace = screen { return }
+            phase == .active ? auth.resume() : auth.pause()
         }
-        .onChange(of: screen) { _, value in value == .login ? auth.resume() : auth.pause() }
         .onChange(of: auth.user) { _, user in
-            if let user, screen == .login { screen = user.id.isEmpty ? .login : .account(user) }
+            if let user { open(user) }
         }
         .onChange(of: auth.signedOut) { _, out in
-            if out, case .account = screen { screen = .login }
+            guard out else { return }
+            if case .workspace = screen { workspace = nil }
+            if case .onboarding = screen { return }
+            screen = .login
         }
-        .onOpenURL { url in
-            if url.scheme == "voicespace", url.host == "auth", screen == .login { auth.restore() }
+        .onChange(of: auth.error) { _, code in
+            // Errors while checking a stored session fall back to the registration screen.
+            if code != nil, screen == .checking { screen = .login }
         }
+        .onOpenURL { url in if url.scheme == "voicespace", url.host == "auth" { auth.restore() } }
     }
 
-    private func openWorkspace() {
-        let target: (owner: String, name: String, local: Bool)
-        switch screen {
-        case .local: target = ("device", "Без аккаунта · только на устройстве", true)
-        case .account(let user): target = (user.id, user.name, false)
-        default: workspace = nil; return
+    private func start() {
+        #if DEBUG
+        // Debug-only entry for UI checks: -VSScreen onboarding|login|workspace, -VSTab 0...3
+        switch UserDefaults.standard.string(forKey: "VSScreen") {
+        case "onboarding": screen = .onboarding(0); return
+        case "login": screen = .login; return
+        case "workspace": open(AuthUser(id: "device", name: ""), local: true); return
+        default: break
         }
-        if let workspace, workspace.localMode == target.local, workspace.owner == target.owner { return }
-        do {
-            workspace = try WorkspaceModel(owner: target.owner, displayName: target.name, local: target.local)
-            failure = nil
-            #if DEBUG
-            if let id = UserDefaults.standard.string(forKey: "VSOpen") { workspace?.open(id) }
-            #endif
-        } catch {
-            workspace = nil
-            failure = "Не удалось открыть хранилище записей. Проверьте свободное место."
+        #endif
+        if !UserDefaults.standard.bool(forKey: "onboarding.complete") {
+            screen = .onboarding(min(1, max(0, UserDefaults.standard.integer(forKey: "onboarding.page")))); return
         }
+        if !auth.configured { screen = .login; return }
+        screen = .checking
+        auth.resume()
     }
 
-    private func accountAction() {
-        guard let workspace else { return }
-        if workspace.working || workspace.importing {
-            workspace.message("Идёт обработка", "Дождитесь завершения или отмените текущую операцию.")
-            return
-        }
-        workspace.sceneBackgrounded()
-        if workspace.localMode { screen = onboardingComplete ? .login : .onboarding }
-        else {
-            workspace.dialog = MDialog(title: "Выйти из аккаунта?",
-                                       message: "Записи останутся на этом устройстве и будут доступны после входа в тот же аккаунт.",
-                                       buttons: [DialogAction(title: "Отмена"), DialogAction(title: "Выйти") { auth.logout() }])
-        }
+    private func open(_ user: AuthUser, local: Bool = false) {
+        auth.pause()
+        if workspace?.owner != user.id {
+            do {
+                let model = try WorkspaceModel(owner: user.id, displayName: user.name, avatarUrl: user.avatarUrl, local: local)
+                model.onSignOut = { auth.logout() }
+                #if DEBUG
+                if UserDefaults.standard.object(forKey: "VSTab") != nil { model.tab = UserDefaults.standard.integer(forKey: "VSTab") }
+                #endif
+                workspace = model; failure = nil
+            } catch { workspace = nil; failure = L.s("op_import_error_detail") }
+        } else { workspace?.avatarUrl = user.avatarUrl }
+        screen = .workspace(user)
     }
 }

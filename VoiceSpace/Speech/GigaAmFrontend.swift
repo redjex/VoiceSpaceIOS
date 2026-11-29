@@ -75,7 +75,8 @@ final class GigaAmFrontend {
                     real += re[r][q] * c - im[r][q] * s
                     imaginary += re[r][q] * s + im[r][q] * c
                 }
-                let magnitude = Float(hypot(real, imaginary))
+                // Normalized PCM bounds both components by WINDOW; no scaled hypot needed.
+                let magnitude = Float((real * real + imaginary * imaginary).squareRoot())
                 power[k] = magnitude * magnitude
             }
             for m in 0..<Self.mels {

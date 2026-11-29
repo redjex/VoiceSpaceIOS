@@ -17,11 +17,13 @@ final class NemotronDiarizer {
     }
     static let hidden = 512, speakers = 8, factor = 8
     static let chunk = 340, right = 40, fifoSize = 40, cacheSize = 264, update = 300
-    private let session: OrtSession
+    // 2.56s commit stride and 640ms lookahead.
+    static let liveChunk = 32, liveRight = 8
+    fileprivate let session: OrtSession
     private let frontend = NemotronFrontend()
-    private let lock = NSLock()
-    private var cancelled = false
-    private var activeRun: OrtRunOptions?
+    fileprivate let lock = NSLock()
+    fileprivate var cancelled = false
+    fileprivate var activeRun: OrtRunOptions?
 
     init(modelDirectory: URL) throws {
         let fm = FileManager.default
@@ -61,50 +63,138 @@ final class NemotronDiarizer {
 
     func close() { session.close() }
 
-    private func checkCancelled() throws {
+    fileprivate func checkCancelled() throws {
         if lock.withLock({ cancelled }) || Task.isCancelled { throw CancellationError() }
     }
 
+    typealias FeatureSource = (Int64, Int) throws -> [Float]
+
     func diarize(_ audio: [Float], progress: ((String) -> Void)?) throws -> [Turn] {
-        let hidden = Self.hidden, speakers = Self.speakers, factor = Self.factor
+        try diarize(samples: Int64(audio.count), source: { try self.frontend.extract(audio, firstFrame: Int($0), frames: $1) }, progress: progress)
+    }
+
+    /// Diarize a finalized PCM16 LE mono 16 kHz file whose samples start dataOffset bytes in (0 or a recorder WAV header).
+    func diarize(file: URL, dataOffset: Int = 0, progress: ((String) -> Void)?) throws -> [Turn] {
+        let pcm = try FileHandle(forReadingFrom: file)
+        defer { try? pcm.close() }
+        let bytes = Int64(try pcm.seekToEnd()) - Int64(dataOffset)
+        guard bytes >= 0, bytes & 1 == 0 else { throw VoiceSpaceError("Incomplete PCM16 sample") }
+        let samples = bytes / 2
+        return try diarize(samples: samples, source: {
+            try self.frontend.extract(pcm, dataOffset: dataOffset, samples: samples, firstFrame: $0, frames: $1)
+        }, progress: progress)
+    }
+
+    private func diarize(samples: Int64, source: FeatureSource, progress: ((String) -> Void)?) throws -> [Turn] {
         try checkCancelled()
-        var turns: [Turn] = []
-        if audio.isEmpty { return turns }
-        var state = State() // once per recording, NEVER once per chunk
-        let validFeatures = audio.count / NemotronFrontend.hop
-        let totalFeatures = validFeatures + 1 // public frontend retains one zero, masked terminal frame
-        let totalEmbeds = (totalFeatures + factor - 1) / factor
-        var starts = [Int64](repeating: -1, count: speakers)
-        let durationMs = Int64(audio.count) * 1000 / 16000
-        for start in stride(from: 0, to: totalEmbeds, by: Self.chunk) {
+        let stream = Stream(owner: self)
+        let validFeatures = samples / Int64(NemotronFrontend.hop)
+        var start: Int64 = 0
+        while start * Int64(Self.factor) < validFeatures {
             try checkCancelled()
-            let count = min(Self.chunk, totalEmbeds - start)
-            let inputEmbeds = min(count + Self.right, totalEmbeds - start)
-            let featureCount = min(inputEmbeds * factor, totalFeatures - start * factor)
-            let features = try frontend.extract(audio, firstFrame: start * factor, frames: featureCount)
+            progress?("Diarization \(start * Int64(Self.factor) * 100 / validFeatures)%")
+            try stream.step(start: start, chunk: Self.chunk, right: Self.right, samples: samples, source: source,
+                            needCache: (start + Int64(Self.chunk)) * Int64(Self.factor) < validFeatures)
+            start += Int64(Self.chunk)
+        }
+        try checkCancelled()
+        progress?("Diarization 100%")
+        return stream.snapshot(durationMs: samples / 16)
+    }
+
+    /// Follow one fresh PcmRecorder WAV. `finished` must become true only after the final write.
+    /// The listener receives a detached, sorted cumulative snapshot; an active turn ends at the processed frontier.
+    func follow(wav: URL, finished: () -> Bool, listener: ([Turn]) -> Void,
+                chunk: Int = NemotronDiarizer.liveChunk, right: Int = NemotronDiarizer.liveRight) async throws {
+        while !FileManager.default.fileExists(atPath: wav.path) {
+            try checkCancelled()
+            if finished() && !FileManager.default.fileExists(atPath: wav.path) { throw VoiceSpaceError("Recording file missing") }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        let input = try FileHandle(forReadingFrom: wav)
+        defer { try? input.close() }
+        let stream = Stream(owner: self)
+        var start: Int64 = 0, previousBytes: Int64 = 0
+        let factor = Int64(Self.factor), hop = Int64(NemotronFrontend.hop)
+        while true {
+            try checkCancelled()
+            let done = finished()
+            let bytes = Int64((try? FileManager.default.attributesOfItem(atPath: wav.path)[.size] as? NSNumber)?.int64Value ?? 0)
+            if bytes < previousBytes || (done && (bytes < 44 || bytes & 1 != 0)) { throw VoiceSpaceError("Truncated recorder WAV") }
+            previousBytes = bytes
+            let samples = max(0, bytes - 44) / 2
+            // Don't pad a temporary EOF: even the last lookahead mel needs its full STFT window.
+            let needed = ((start + Int64(chunk + right)) * factor - 1) * hop + Int64(NemotronFrontend.window / 2)
+            if !done && samples < needed { try await Task.sleep(nanoseconds: 50_000_000); continue }
+            let valid = samples / hop
+            let last = done && (start + Int64(chunk)) * factor >= valid
+            if start * factor < valid {
+                try stream.step(start: start, chunk: chunk, right: right, samples: samples, source: {
+                    try self.frontend.extract(input, dataOffset: 44, samples: samples, firstFrame: $0, frames: $1)
+                }, needCache: !last)
+            }
+            start += Int64(chunk)
+            listener(stream.snapshot(durationMs: last ? samples / 16 : start * factor * 10))
+            if last { return }
+        }
+    }
+
+    private final class Stream {
+        unowned let owner: NemotronDiarizer
+        var state = State()
+        var turns: [Turn] = []
+        var starts = [Int64](repeating: -1, count: NemotronDiarizer.speakers)
+        var lookahead: [Float]?
+        var lookaheadFrame: Int64 = 0
+
+        init(owner: NemotronDiarizer) { self.owner = owner }
+
+        // A frame depends only on its absolute position, so the previous step's lookahead is reused as is.
+        func features(_ source: FeatureSource, first: Int64, count: Int) throws -> [Float] {
+            let mels = NemotronFrontend.mels
+            let kept = lookahead.map { lookaheadFrame + Int64($0.count / mels) - first } ?? 0
+            let reused = kept <= 0 || first < lookaheadFrame ? 0 : Int(min(Int64(count), kept))
+            var features: [Float]
+            if reused == 0 { features = try source(first, count) } else {
+                features = [Float](repeating: 0, count: count * mels)
+                let offset = Int(first - lookaheadFrame) * mels
+                features.replaceSubrange(0..<(reused * mels), with: lookahead![offset..<(offset + reused * mels)])
+                if reused < count {
+                    features.replaceSubrange((reused * mels)..<(count * mels), with: try source(first + Int64(reused), count - reused))
+                }
+            }
+            lookahead = features; lookaheadFrame = first
+            return features
+        }
+
+        func step(start: Int64, chunk: Int, right: Int, samples: Int64, source: FeatureSource, needCache: Bool) throws {
+            let hidden = NemotronDiarizer.hidden, speakers = NemotronDiarizer.speakers, factor = NemotronDiarizer.factor
+            let durationMs = samples / 16, validFeatures = samples / Int64(NemotronFrontend.hop)
+            let totalFeatures = validFeatures + 1, totalEmbeds = (totalFeatures + Int64(factor) - 1) / Int64(factor)
+            let count = Int(min(Int64(chunk), totalEmbeds - start))
+            let inputEmbeds = Int(min(Int64(count + right), totalEmbeds - start))
+            let featureCount = Int(min(Int64(inputEmbeds * factor), totalFeatures - start * Int64(factor)))
+            let features = try self.features(source, first: start * Int64(factor), count: featureCount)
             let cached = state.embeds + state.fifo
             let cachedFrames = cached.count / hidden
             var mask = [Int64](repeating: 1, count: cachedFrames + inputEmbeds)
-            for i in 0..<inputEmbeds { mask[cachedFrames + i] = (start + i) * factor < validFeatures ? 1 : 0 }
-            progress?("Diarization \(Int64(start) * 100 / Int64(totalEmbeds))%")
+            for i in 0..<inputEmbeds { mask[cachedFrames + i] = (start + Int64(i)) * Int64(factor) < validFeatures ? 1 : 0 }
             let run = try OrtRunOptions()
-            try lock.withLock {
-                if cancelled { throw CancellationError() }
-                activeRun = run
+            try owner.lock.withLock {
+                if owner.cancelled { throw CancellationError() }
+                owner.activeRun = run
             }
-            defer { lock.withLock { activeRun = nil } }
-            let result = try session.run([
+            defer { owner.lock.withLock { owner.activeRun = nil } }
+            let result = try owner.session.run([
                 "input_features": OrtTensor(floats: features, shape: [1, Int64(featureCount), 128]),
                 "cached_embeds": OrtTensor(floats: cached, shape: [1, Int64(cachedFrames), Int64(hidden)]),
                 "attention_mask": OrtTensor(int64s: mask, shape: [1, Int64(mask.count)])
-            ], outputs: ["logits", "chunk_embeds", "silence_embeds"], options: run)
-            try checkCancelled()
-            let logits = try Self.tensor(result, "logits", (cachedFrames + inputEmbeds) * factor * speakers)
-            let chunk = try Self.tensor(result, "chunk_embeds", inputEmbeds * hidden)
-            let silence = try Self.tensor(result, "silence_embeds", hidden)
+            ], outputs: needCache ? ["logits", "chunk_embeds", "silence_embeds"] : ["logits"], options: run)
+            try owner.checkCancelled()
+            let logits = try NemotronDiarizer.tensor(result, "logits", (cachedFrames + inputEmbeds) * factor * speakers)
             var f = 0
-            while f < count * factor && start * factor + f < validFeatures {
-                let time = Int64(start * factor + f) * 10
+            while f < count * factor && start * Int64(factor) + Int64(f) < validFeatures {
+                let time = (start * Int64(factor) + Int64(f)) * 10
                 for s in 0..<speakers {
                     let logit = logits[(cachedFrames * factor + f) * speakers + s]
                     guard logit.isFinite else { throw VoiceSpaceError("Non-finite Nemotron logits") }
@@ -116,16 +206,21 @@ final class NemotronDiarizer {
                 }
                 f += 1
             }
-            state.update(chunk: chunk, logits: logits, silence: silence, mask: mask, count: count, cachedFrames: cachedFrames)
+            if needCache {
+                state.update(chunk: try NemotronDiarizer.tensor(result, "chunk_embeds", inputEmbeds * hidden), logits: logits,
+                             silence: try NemotronDiarizer.tensor(result, "silence_embeds", hidden), mask: mask, count: count, cachedFrames: cachedFrames)
+            }
         }
-        for s in 0..<speakers where starts[s] >= 0 { turns.append(Turn(startMs: starts[s], endMs: durationMs, speaker: s + 1)) }
-        turns.sort { $0.startMs != $1.startMs ? $0.startMs < $1.startMs : $0.speaker < $1.speaker }
-        try checkCancelled()
-        progress?("Diarization 100%")
-        return turns
+
+        func snapshot(durationMs: Int64) -> [Turn] {
+            var out = turns
+            for s in 0..<NemotronDiarizer.speakers where starts[s] >= 0 { out.append(Turn(startMs: starts[s], endMs: durationMs, speaker: s + 1)) }
+            out.sort { $0.startMs != $1.startMs ? $0.startMs < $1.startMs : $0.speaker < $1.speaker }
+            return out
+        }
     }
 
-    private static func tensor(_ result: [String: OrtOutput], _ name: String, _ expected: Int) throws -> [Float] {
+    fileprivate static func tensor(_ result: [String: OrtOutput], _ name: String, _ expected: Int) throws -> [Float] {
         guard let value = result[name] else { throw VoiceSpaceError("Missing output \(name)") }
         let values = try value.floats()
         guard values.count == expected else { throw VoiceSpaceError("Unexpected output size for \(name)") }

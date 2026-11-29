@@ -1,249 +1,292 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Port of RecordingsView: Material Components workspace metrics (dp == pt).
+/// Port of RecordingsView: tabs 0 Home, 1 Live chat, 2 Finished, 3 Settings; settings sub pages.
 struct WorkspaceView: View {
     @ObservedObject var model: WorkspaceModel
-    var account: () -> Void
+    @ObservedObject var theme = AppTheme.shared
+    @State private var subPage = 0
+    @State private var subParent = 0
+    @State private var settingsReturnTab = 0
     @State private var showImporter = false
-    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var legal = false
+    /// Header: 10 + 46 + 12; dock: 8 + (4 + 62 + 4) + 16 (dp == pt).
+    static let headerHeight: CGFloat = 68, footerHeight: CGFloat = 94
+    @State private var glow: Double = 0
+    @State private var recordReveal: CGFloat = 0
+    @State private var navigationPosition: CGFloat = 0
 
     var body: some View {
-        VStack(spacing: 0) {
-            if let entry = model.transcript {
-                TranscriptView(model: model, entry: entry)
-            } else {
-                home
-            }
-            dock
-        }
-        .background(Theme.bg.ignoresSafeArea())
-        .preferredColorScheme(.light)
-        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.audio]) { model.importAudio($0) }
-        .materialDialog($model.dialog)
-        .overlay { if let progress = model.progress { ProgressDialog(progress: progress, cancel: model.cancelJob) } }
-    }
-
-    private var home: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                Text("VoiceSpace").font(Theme.sans(16)).foregroundStyle(Theme.ink)
-                Spacer()
-                Menu {
-                    Button("Модели") { model.models() }
-                    if model.localMode {
-                        Button("О хранении записей") { model.storageInfo() }
-                        Button("Войти в аккаунт", action: account)
-                    } else {
-                        Button("Аккаунт", action: account)
-                    }
-                } label: {
-                    VStack(spacing: 3) { ForEach(0..<3, id: \.self) { _ in Circle().fill(Theme.ink).frame(width: 4, height: 4) } }
-                        .frame(width: 48, height: 48).contentShape(Rectangle())
-                }
-                .accessibilityLabel("Ещё")
-                .disabled(model.recording)
-            }
-            .padding(.leading, 16).padding(.trailing, 8).frame(height: 56)
-            Divider1()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    MText("Мои записи", 28).accessibilityAddTraits(.isHeader)
-                    MText(model.localMode ? "На этом устройстве" : model.displayName, 14, Theme.muted).padding(.top, 8)
-                    if !model.modelsReady { modelCard.padding(.top, 24) }
-                    Color.clear.frame(height: 16)
-                    if model.recording { recordingPanel }
-                    list
-                }
-                .padding(.horizontal, 24).padding(.top, 32).padding(.bottom, 24)
-            }
-        }
-    }
-
-    private var modelCard: some View {
-        let large = typeSize >= .accessibility1
-        let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
-        return layout {
-            VStack(alignment: .leading, spacing: 4) {
-                MText("Аудио → текст", 14, medium: true)
-                MText(model.modelStatus.isEmpty ? "Скачайте модели один раз, чтобы расшифровывать разговоры на устройстве" : model.modelStatus,
-                      13, Theme.muted)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Button { model.models() } label: {
-                Text("Загрузить").font(Theme.sans(13))
-                    .foregroundStyle(model.busy || model.recording ? Theme.disabled : Theme.accent)
-                    .padding(12).frame(minHeight: 48).contentShape(Rectangle())
-            }
-            .buttonStyle(RippleStyle(radius: 12))
-            .disabled(model.busy || model.recording)
-            .accessibilityLabel("Загрузить модели. " + model.modelStatus)
-        }
-        .padding(.leading, 16).padding(.trailing, 12).padding(.vertical, 12)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Theme.surface))
-    }
-
-    private var recordingPanel: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            MText("Идёт запись", 14, Theme.recording, medium: true)
-            Text(Format.time(model.elapsedMs)).font(Theme.sans(40).monospacedDigit()).foregroundStyle(Theme.ink).padding(.top, 12)
-            // No generated animation: every filled pixel represents the real microphone amplitude.
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 3).fill(Theme.border)
-                    RoundedRectangle(cornerRadius: 3).fill(Theme.ink)
-                        .frame(width: proxy.size.width * CGFloat(max(0, min(1, model.amplitude))))
-                }
-                .frame(height: 6).frame(maxHeight: .infinity)
-            }
-            .frame(height: 24).padding(.top, 16).accessibilityHidden(true)
-            MText("Нажмите «Сохранить», чтобы завершить запись", 14, Theme.muted).padding(.top, 8)
-            MText("При выходе с экрана запись остановится. Запись — до 1 часа, расшифровка — до 10 минут", 13, Theme.muted).padding(.top, 8)
-        }
-        .padding(.bottom, 24)
-    }
-
-    @ViewBuilder private var list: some View {
-        if model.entries.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-                MText("Пока нет записей", 24)
-                MText("Сохраните разговор, к которому захочется вернуться", 16, Theme.muted).padding(.top, 12)
-                Divider1().padding(.top, 24)
-                MText("Записать", 14, medium: true).padding(.top, 16)
-                MText("Начните с микрофона внизу экрана", 14, Theme.muted).padding(.top, 4)
-                MText("Импортировать аудио", 14, medium: true).padding(.top, 20)
-                MText("Выберите готовый файл — до 1 часа и 256 МБ", 14, Theme.muted).padding(.top, 4)
-            }
-            .padding(.top, 32).padding(.bottom, 40)
-        } else {
-            MText("Все записи · \(model.entries.count)", 12, Theme.muted).padding(.bottom, 12)
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(model.entries) { entry in
-                    row(entry)
-                    Divider1()
-                }
-            }
-        }
-    }
-
-    private func row(_ entry: Recording) -> some View {
-        let metadata = Format.time(entry.durationMs) + " · " + Format.date(entry.createdAt)
-        let speakers = entry.actualSpeakerCount
-        let status = entry.statusText + (speakers > 0 ? " · Спикеров: ≈\(speakers)" : "")
-        return Button { if !model.recording && !model.busy { model.open(entry.id) } } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                MText(entry.displayTitle, 18, medium: true)
-                MText(metadata, 13, Theme.muted).padding(.top, 8)
-                MText(status, 12, Theme.muted).padding(.top, 4)
-            }
-            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-            .padding(.vertical, 20)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(RippleStyle())
-        .accessibilityLabel("\(entry.displayTitle). \(metadata). \(status). Открыть запись")
-    }
-
-    /// The same three destinations remain within reach in the library and transcript.
-    private var dock: some View {
-        VStack(spacing: 0) {
-            Divider1()
-            HStack(alignment: .center, spacing: 0) {
-                dockSlot(icon: .list, label: "Записи", description: "Список записей", size: 48, radius: 16,
-                         fill: model.transcript == nil ? Theme.selected : Theme.bg, tint: Theme.ink, enabled: !model.busy) { model.leaveTranscript() }
-                dockSlot(icon: model.recording ? .stop : .mic, label: model.recording ? "Сохранить" : "Записать",
-                         description: model.recording ? "Остановить запись" : "Начать запись", size: 56, radius: 28,
-                         fill: Theme.ink, tint: Theme.bg, enabled: !model.busy) {
-                    if model.transcript != nil { model.leaveTranscript() }
-                    model.record()
-                }
-                dockSlot(icon: .importAudio, label: "Импорт", description: "Импортировать аудио", size: 48, radius: 16,
-                         fill: Theme.bg, tint: Theme.ink, enabled: !model.recording && !model.busy) { showImporter = true }
-                    .opacity(model.recording || model.busy ? 0.45 : 1)
-            }
-            .padding(.horizontal, 24).padding(.vertical, 12)
-        }
-        .background(Theme.bg)
-    }
-
-    private func dockSlot(icon: AppIcon, label: String, description: String, size: CGFloat, radius: CGFloat,
-                          fill: Color, tint: Color, enabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 0) {
-                IconView(icon: icon, size: 24, color: enabled ? tint : Theme.disabled)
-                    .frame(width: size, height: size)
-                    .background(RoundedRectangle(cornerRadius: radius).fill(enabled ? fill : Theme.ink.opacity(0.12)))
-                Text(label).font(Theme.sans(12)).foregroundStyle(Theme.muted).padding(.top, 4)
-            }
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .accessibilityLabel(description)
-    }
-}
-
-/// Port of the Android progress dialog: title, 6dp bar, status text and a cancel button.
-private struct ProgressDialog: View {
-    let progress: WorkspaceProgress
-    let cancel: () -> Void
-
-    var body: some View {
-        ZStack {
-            Color.black.opacity(0.32).ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 0) {
-                Text(progress.title).font(Theme.sans(24)).foregroundStyle(Theme.ink)
-                    .padding(.horizontal, 24).padding(.top, 24).padding(.bottom, 16)
-                VStack(alignment: .leading, spacing: 12) {
-                    Group {
-                        if let fraction = progress.fraction, !progress.cancelling {
-                            GeometryReader { proxy in
-                                ZStack(alignment: .leading) {
-                                    Capsule().fill(Theme.ink.opacity(0.12))
-                                    Capsule().fill(Theme.accent).frame(width: proxy.size.width * fraction)
-                                }
-                            }
-                        } else {
-                            IndeterminateBar()
+        GeometryReader { root in
+            let insets = root.safeAreaInsets
+            ZStack(alignment: .top) {
+                background
+                ScrollViewReader { reader in
+                    ScrollView(showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Color.clear.frame(height: 0).id("top")
+                            content(width: root.size.width)
+                            Color.clear.frame(height: 0).id("bottom")
                         }
+                        .padding(.horizontal, 17)
+                        .padding(.top, (model.tab == 3 && subPage == 0 ? insets.top : insets.top + Self.headerHeight) + pageTop)
+                        .padding(.bottom, insets.bottom + Self.footerHeight + 20)
+                        .id("\(model.tab)-\(subPage)")
+                        .transition(.opacity)
                     }
-                    .frame(height: 6)
-                    Text(progress.text).font(Theme.sans(14)).foregroundStyle(Theme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityAddTraits(.updatesFrequently)
-                }
-                .padding(24)
-                HStack {
-                    Spacer()
-                    Button(action: cancel) {
-                        Text("Отменить").font(Theme.sans(14, medium: true))
-                            .foregroundStyle(progress.cancelling ? Theme.ink.opacity(0.38) : Theme.ink)
-                            .padding(.horizontal, 12).frame(minHeight: 40).contentShape(Rectangle())
+                    .mask(EdgeFade(top: model.tab == 3 && subPage == 0 ? insets.top : insets.top + Self.headerHeight, bottom: insets.bottom + Self.footerHeight))
+                    .onChange(of: model.transcript?.segments.count) { _, _ in
+                        if model.tab == 1 && (model.recording || model.busy) { withAnimation { reader.scrollTo("bottom", anchor: .bottom) } }
                     }
-                    .buttonStyle(RippleStyle(radius: 20))
-                    .disabled(progress.cancelling)
                 }
-                .padding(.horizontal, 24).padding(.bottom, 24)
+                .ignoresSafeArea()
+                if model.tab == 1 { liveHint(width: root.size.width) }
+                if subPage != 0 || model.tab != 3 {
+                    topBar.padding(.top, insets.top)
+                        .frame(maxHeight: .infinity, alignment: .top)
+                }
+                footer(width: root.size.width).padding(.bottom, insets.bottom)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
             }
-            .frame(minWidth: 280, maxWidth: 560)
-            .background(RoundedRectangle(cornerRadius: 28).fill(Theme.dialog))
-            .padding(.horizontal, 24)
+            .ignoresSafeArea()
         }
-        .accessibilityAddTraits(.isModal)
+        .preferredColorScheme(theme.light ? .light : .dark)
+        .environment(\.locale, L.locale)
+        .id(theme.language)
+        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.audio]) { model.importAudio($0) }
+        .fileExporter(isPresented: Binding(get: { model.exportPayload != nil }, set: { if !$0 { model.exportPayload = nil } }),
+                      document: TextDocument(text: model.exportPayload?.text ?? ""), contentType: .plainText,
+                      defaultFilename: (model.exportPayload?.name ?? "VoiceSpace") + ".txt") { result in
+            if case .failure = result { model.message(L.s("op_export_title"), L.s("op_export_error")) }
+        }
+        .sheet(isPresented: Binding(get: { model.shareText != nil }, set: { if !$0 { model.shareText = nil } })) {
+            ShareSheet(items: [model.shareText ?? ""])
+        }
+        .sheet(isPresented: $legal) { LegalSheet() }
+        .overlay { if let dialog = model.dialog { MaterialDialogView(dialog: dialog) { model.dialog = nil } } }
+        .overlay { if let progress = model.progress { ProgressDialog(progress: progress, cancel: model.cancelJob) } }
+        .onChange(of: model.tab) { old, new in
+            if new == 3 { settingsReturnTab = old }
+            if new == 1 || new == 2 { subPage = 0; subParent = 0 }
+            animateTab(new)
+        }
+        .onAppear { glow = model.tab == 1 ? 1 : 0; recordReveal = model.tab == 1 ? 1 : 0; navigationPosition = CGFloat(min(model.tab, 2)) }
+    }
+
+    private var pageTop: CGFloat { subPage != 0 ? 8 : model.tab == 3 ? 11 : model.tab == 1 ? 25 : 16 }
+
+    private func animateTab(_ tab: Int) {
+        let motion = theme.motion
+        withAnimation(motion ? .timingCurve(0.22, 1, 0.36, 1, duration: 0.28) : nil) { if tab != 3 { navigationPosition = CGFloat(tab) } }
+        withAnimation(motion ? .timingCurve(0.4, 0, 0.2, 1, duration: 0.32) : nil) { recordReveal = tab == 1 ? 1 : 0 }
+        withAnimation(motion ? .easeOut(duration: 0.42) : nil) { glow = tab == 1 ? 1 : 0 }
+    }
+
+    func select(_ index: Int) {
+        if model.tab == index { if subPage != 0 { subParent = 0; closePage() }; return }
+        model.leaveTranscript()
+        subPage = 0; subParent = 0
+        withAnimation(theme.motion ? .easeOut(duration: 0.26) : nil) { model.tab = index }
+    }
+
+    func openPage(_ value: Int) {
+        subParent = subPage
+        withAnimation(theme.motion ? .easeOut(duration: 0.22) : nil) { subPage = value }
+    }
+
+    func closePage() {
+        withAnimation(theme.motion ? .easeOut(duration: 0.22) : nil) { subPage = subParent; subParent = 0 }
+    }
+
+    /// Back gesture/navigation (RecordingsView.navigateBack).
+    func navigateBack() {
+        if subPage != 0 { closePage() } else if model.tab == 3 { select(settingsReturnTab) } else if model.tab != 0 { select(0) }
+    }
+
+    // MARK: Background
+
+    private var background: some View {
+        ZStack(alignment: .top) {
+            theme.BG
+            LinearGradient(colors: [theme.ACCENT, theme.ACCENT.opacity(0)], startPoint: .top, endPoint: .bottom)
+                .frame(height: 457).opacity(glow)
+        }
+        .ignoresSafeArea()
+    }
+
+    // MARK: Header
+
+    @ViewBuilder private var topBar: some View {
+        if subPage != 0 {
+            SettingsPages(model: model, workspace: self, legal: $legal).header(subPage)
+                .padding(.horizontal, 17).padding(.top, 10).padding(.bottom, 12)
+        } else {
+            HStack(spacing: 0) {
+                Button { select(3) } label: {
+                    HStack(spacing: 0) {
+                        AvatarView(name: model.displayName, url: model.avatarUrl).frame(width: 39, height: 39)
+                        Text(L.s("ws_settings")).font(theme.font(17, bold: true)).foregroundStyle(theme.INK).padding(.leading, 8)
+                    }
+                    .padding(.leading, 4).padding(.vertical, 4).padding(.trailing, 16)
+                    .frame(minHeight: 46)
+                    .background(Capsule().fill(theme.SURFACE))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(PillPressStyle())
+                .accessibilityLabel(L.s("ws_settings"))
+                Spacer(minLength: 8)
+                if model.tab == 1 {
+                    let enabled = model.transcript != nil && !model.recording && !model.busy
+                    Button { model.newChat() } label: {
+                        HStack(spacing: 6) { Icon(name: "ic_dock_plus", tint: theme.ON).frame(width: 18, height: 18); Text(L.s("ws_new_chat")) }
+                    }
+                    .buttonStyle(VSButtonStyle(size: 17, minHeight: 46, foreground: theme.ON, horizontal: 18))
+                    .disabled(!enabled).opacity(enabled ? 1 : 0.45)
+                } else {
+                    Button(L.s("ws_models")) { model.models() }
+                        .buttonStyle(VSButtonStyle(size: 17, minHeight: 46, horizontal: 22))
+                }
+            }
+            .padding(.horizontal, 17).padding(.top, 10).padding(.bottom, 12)
+        }
+    }
+
+    // MARK: Pages
+
+    @ViewBuilder private func content(width: CGFloat) -> some View {
+        if subPage != 0 {
+            SettingsPages(model: model, workspace: self, legal: $legal).page(subPage)
+        } else {
+            switch model.tab {
+            case 0: HomePage(model: model, openPage: openPage)
+            case 1: LivePage(model: model, width: width)
+            case 2: LibraryPage(model: model, importAudio: { showImporter = true })
+            default: SettingsPage(model: model, openPage: openPage)
+            }
+        }
+    }
+
+    @ViewBuilder private func liveHint(width: CGFloat) -> some View {
+        let textless = model.transcript.map { $0.segments.isEmpty } ?? false
+        if !model.recording && !model.busy && (model.transcript == nil || textless) {
+            Text(L.s(textless ? "ws_no_text_found" : "ws_live_empty_hint")).font(theme.font(18, bold: false))
+                .foregroundStyle(theme.INK).multilineTextAlignment(.center)
+                .padding(.horizontal, 24).padding(.vertical, 16)
+                .frame(width: min(340, width - 34), height: min(340, width - 34))
+                .opacity(0.4)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .allowsHitTesting(false)
+        }
+    }
+
+    // MARK: Dock
+
+    private func footer(width: CGFloat) -> some View {
+        let dockWidth = width > 500 ? 340 : max(1, width - 84)
+        let growth = Self.smooth(min(1, recordReveal / 0.82))
+        let diameter: CGFloat = 70
+        let size = max(1, diameter * growth)
+        let lit = model.recording || (model.transcript != nil && !model.recording && model.playback)
+        let listen = model.transcript != nil && !model.recording
+        return ZStack {
+            dock.frame(width: dockWidth)
+                .offset(x: -((width > 500 ? dockWidth + 78 : width - 6) - dockWidth) / 2 * recordReveal)
+            Button {
+                if let transcript = model.transcript, !model.recording { model.playRecording(transcript.id, from: 0) } else { model.record() }
+            } label: {
+                Icon(name: lit ? "ic_dock_stop" : listen ? "ic_dock_play" : "ic_lucide_mic",
+                     tint: lit ? theme.ON : listen ? theme.ACCENT : theme.MUTED)
+                    .frame(width: 26 * growth, height: 26 * growth)
+                    .frame(width: size, height: size)
+                    .background(Circle().fill(lit ? theme.ACCENT : theme.DOCK))
+                    .overlay(Circle().strokeBorder(theme.STROKE, lineWidth: 1))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(PillPressStyle())
+            .frame(width: width > 500 ? dockWidth + 78 : width - 6, alignment: .trailing)
+            .opacity(recordReveal <= 0 ? 0 : 1)
+            .disabled(!(model.tab == 1 && (model.recording || !model.busy)))
+            .accessibilityHidden(model.tab != 1)
+            .accessibilityLabel(L.s(model.recording ? "ws_stop_recording" : listen ? (model.playback ? "ws_stop" : "ws_listen") : "ws_start_recording"))
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 8).padding(.bottom, 16)
+    }
+
+    private static func smooth(_ x: CGFloat) -> CGFloat { x * x * (3 - 2 * x) }
+
+    private var dock: some View {
+        let labels = [L.s("ws_home"), L.s("ws_live_chat"), L.s("ws_library")]
+        let icons = ["figma_nav_home", "figma_nav_live", "figma_nav_list"]
+        let sizes: [CGSize] = [CGSize(width: 25.93, height: 23.57), CGSize(width: 24, height: 23), CGSize(width: 22, height: 18)]
+        return HStack(spacing: 0) {
+            ForEach(0..<3, id: \.self) { i in
+                Button { select(i) } label: {
+                    VStack(spacing: 4) {
+                        Icon(name: icons[i], tint: model.tab == i ? theme.ACCENT : theme.MUTED)
+                            .frame(width: sizes[i].width, height: sizes[i].height).frame(width: 26, height: 24)
+                        Text(labels[i]).font(theme.font(12, bold: true)).foregroundStyle(model.tab == i ? theme.ACCENT : theme.MUTED)
+                            .lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                    .padding(.horizontal, 2).padding(.vertical, 7)
+                    .frame(maxWidth: .infinity, minHeight: 62)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(model.tab == i ? L.s("ws_selected_destination", labels[i]) : labels[i])
+            }
+        }
+        .padding(4)
+        .background(alignment: .leading) {
+            GeometryReader { proxy in
+                if model.tab != 3 {
+                    let slot = (proxy.size.width - 8) / 3
+                    RoundedRectangle(cornerRadius: 40).fill(theme.SELECTED)
+                        .frame(width: slot, height: proxy.size.height - 8)
+                        .offset(x: 4 + navigationPosition * slot, y: 4)
+                }
+            }
+        }
+        .background(RoundedRectangle(cornerRadius: 48).fill(theme.DOCK))
+        .overlay(RoundedRectangle(cornerRadius: 48).strokeBorder(theme.STROKE, lineWidth: 1))
     }
 }
 
-private struct IndeterminateBar: View {
-    @State private var phase: CGFloat = -0.4
+/// Masks scrolling content under the header and dock (EdgeScrollView).
+private struct EdgeFade: View {
+    let top: CGFloat
+    let bottom: CGFloat
     var body: some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Theme.ink.opacity(0.12))
-                Capsule().fill(Theme.accent).frame(width: proxy.size.width * 0.4).offset(x: proxy.size.width * phase)
-            }
-            .clipShape(Capsule())
+        VStack(spacing: 0) {
+            LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.22), location: 0.65), .init(color: .black, location: 1)],
+                           startPoint: .top, endPoint: .bottom).frame(height: top + 22)
+            Color.black
+            LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black.opacity(0.22), location: 0.35), .init(color: .clear, location: 1)],
+                           startPoint: .top, endPoint: .bottom).frame(height: bottom + 22)
         }
-        .onAppear { withAnimation(.linear(duration: 1.4).repeatForever(autoreverses: false)) { phase = 1 } }
+        .ignoresSafeArea()
     }
+}
+
+struct PillPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .overlay(Capsule().fill(configuration.isPressed ? AppTheme.shared.RIPPLE : .clear))
+            .scaleEffect(configuration.isPressed && AppTheme.shared.motion ? 0.96 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+struct TextDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.plainText] }
+    var text: String
+    init(text: String) { self.text = text }
+    init(configuration: ReadConfiguration) throws { text = String(decoding: configuration.file.regularFileContents ?? Data(), as: UTF8.self) }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: Data(text.utf8)) }
+}
+
+struct ShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+    func makeUIViewController(context: Context) -> UIActivityViewController { UIActivityViewController(activityItems: items, applicationActivities: nil) }
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) { }
 }

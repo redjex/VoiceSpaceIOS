@@ -5,6 +5,13 @@ import Security
 struct AuthUser: Equatable {
     let id: String
     let name: String
+    var avatarUrl: String? = nil
+
+    init(id: String, name: String, avatarUrl: String? = nil) { self.id = id; self.name = name; self.avatarUrl = avatarUrl }
+    init?(json: Any?) {
+        guard let user = json as? [String: Any], let id = user["id"] as? String, !id.isEmpty else { return nil }
+        self.init(id: id, name: user["name"] as? String ?? "", avatarUrl: user["avatarUrl"] as? String)
+    }
 }
 
 struct AuthError: Error, Equatable {

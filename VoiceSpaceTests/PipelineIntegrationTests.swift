@@ -11,7 +11,7 @@ final class PipelineIntegrationTests: XCTestCase {
         }
         var entry = Recording(id: UUID().uuidString.lowercased(), title: "test", audioURL: URL(fileURLWithPath: audio), createdAt: 0)
         let started = Date()
-        try await TranscriptionPipeline.process(&entry, models: URL(fileURLWithPath: models)) { _ in }
+        try await TranscriptionPipeline.process(&entry, models: URL(fileURLWithPath: models), cache: FileManager.default.temporaryDirectory) { _ in }
         let text = entry.segments.map(\.text).joined(separator: " ")
         var report = "status=\(entry.status) speakers=\(entry.speakerCount) seconds=\(Date().timeIntervalSince(started))\n"
         for segment in entry.segments { report += "[\(segment.startMs)-\(segment.endMs)] \(segment.speaker): \(segment.text)\n" }

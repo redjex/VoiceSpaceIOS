@@ -56,16 +56,16 @@ final class CoreTests: XCTestCase {
     }
 
     func testResamplerProducesSixteenKilohertz() throws {
-        var samples = AudioDecoder.Samples()
+        let samples = AudioDecoder.Samples(output: nil)
         let frames = 48000
         let buffer = UnsafeMutablePointer<Float>.allocate(capacity: frames)
         defer { buffer.deallocate() }
         for i in 0..<frames { buffer[i] = Float(0.5 * sin(2 * Double.pi * 440 * Double(i) / 48000)) }
         var channels: [UnsafeMutablePointer<Float>] = [buffer]
         try channels.withUnsafeMutableBufferPointer { try samples.append(UnsafePointer($0.baseAddress!), frames: frames, channels: 1, rate: 48000) }
-        let result = try samples.result()
-        XCTAssertEqual(result.count, 16000, accuracy: 2)
-        XCTAssertLessThan(result.map(abs).max()!, 0.55)
+        try samples.finish()
+        XCTAssertEqual(samples.collected.count, 16000, accuracy: 2)
+        XCTAssertLessThan(Float(samples.collected.map { abs(Int($0)) }.max()!) / 32768, 0.55)
     }
 
     func testFrontendShapes() throws {

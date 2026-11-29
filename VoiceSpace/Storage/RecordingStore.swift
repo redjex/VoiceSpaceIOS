@@ -17,6 +17,8 @@ struct Recording: Identifiable, Equatable {
     var durationMs: Int64 = 0
     var speakerCount = 0
     var segments: [Segment] = []
+
+    var hasCompleteText: Bool { !segments.isEmpty && (status == "completed" || status == "speaker_error") }
 }
 
 /// Private, per-account audio and atomic transcript metadata. Never synced implicitly.
@@ -89,13 +91,19 @@ final class RecordingStore {
         return entries.sorted { $0.createdAt > $1.createdAt }
     }
 
-    func recoverInterrupted() {
-        for var entry in list() where entry.status == "recording" || entry.status == "processing" {
-            // Retain audio and metadata for a later recovery attempt on failure.
-            if entry.status == "recording" { entry.durationMs = (try? PcmRecorder.recover(entry.audioURL)) ?? 0 }
-            entry.status = entry.durationMs > 0 ? "saved" : "failed"
-            try? save(entry)
+    @discardableResult
+    func recoverInterrupted() -> [Recording] {
+        var entries = list()
+        for index in entries.indices where entries[index].status == "recording" || entries[index].status == "processing" {
+            var entry = entries[index]
+            do {
+                if entry.status == "recording" { entry.durationMs = try PcmRecorder.recover(entry.audioURL) }
+                entry.status = entry.durationMs > 0 ? "saved" : "failed"
+                try save(entry)
+                entries[index] = entry
+            } catch { /* Retain audio and metadata for a later recovery attempt. */ }
         }
+        return entries
     }
 }
 
