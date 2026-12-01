@@ -154,13 +154,15 @@ struct VSButtonStyle: ButtonStyle {
     var horizontal: CGFloat = 18
     /// LayoutParams(MATCH_PARENT, WRAP_CONTENT)
     var wide = false
+    /// MaterialButton with an explicit setTextColor: disabled state keeps the colour (alpha is applied by the caller).
+    var keepsColorWhenDisabled = false
     @ObservedObject var theme = AppTheme.shared
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(theme.font(size, bold: true))
-            .foregroundStyle(enabled ? (foreground ?? (primary ? theme.ON : theme.INK)) : theme.MUTED)
+            .foregroundStyle(enabled || keepsColorWhenDisabled ? (foreground ?? (primary ? theme.ON : theme.INK)) : theme.MUTED)
             .lineLimit(2)
             .multilineTextAlignment(.center)
             .padding(.horizontal, horizontal).padding(.vertical, 14)

@@ -21,6 +21,7 @@ struct WorkspaceView: View {
     @State private var glow: Double = 0
     @State private var recordReveal: CGFloat = 0
     @State private var navigationPosition: CGFloat = 0
+    @State private var dropX: CGFloat?
     @State private var topFade: Double = 0
     @State private var bottomFade: Double = 0
 
@@ -91,25 +92,47 @@ struct WorkspaceView: View {
             if new == 1 || new == 2 { subPage = 0; subParent = 0 }
             animateTab(new)
         }
-        .onAppear { glow = model.tab == 1 ? 1 : 0; recordReveal = model.tab == 1 ? 1 : 0; navigationPosition = CGFloat(min(model.tab, 2)) }
+        .onAppear {
+            glow = model.tab == 1 ? 1 : 0; recordReveal = model.tab == 1 ? 1 : 0; navigationPosition = CGFloat(min(model.tab, 2))
+            #if DEBUG
+            // UI checks: -VSSlow 20 stretches tab animations, -VSSwitch n changes the tab after two seconds, -VSDrop 0...2 freezes the droplet.
+            if UserDefaults.standard.object(forKey: "VSDrop") != nil {
+                // Freeze the long-press droplet mid-drag at slot position VSDrop (0...2).
+                let position = CGFloat(UserDefaults.standard.double(forKey: "VSDrop"))
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { navigationPosition = position; dropX = 1 }
+            }
+            if UserDefaults.standard.object(forKey: "VSSwitch") != nil {
+                let target = UserDefaults.standard.integer(forKey: "VSSwitch")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { select(target) }
+            }
+            #endif
+        }
     }
 
     /// Measured Android top bars: workspace header 70dp (48dp MaterialButton), settings page header 68dp.
     private var headerHeight: CGFloat { subPage != 0 ? 68 : 70 }
     private var pageTop: CGFloat { subPage != 0 ? 8 : model.tab == 3 ? 11 : model.tab == 1 ? 25 : 16 }
 
+    private static var slow: Double {
+        #if DEBUG
+        let value = UserDefaults.standard.double(forKey: "VSSlow"); return value > 0 ? value : 1
+        #else
+        return 1
+        #endif
+    }
+
     private func animateTab(_ tab: Int) {
-        let motion = theme.motion
-        withAnimation(motion ? .timingCurve(0.22, 1, 0.36, 1, duration: 0.28) : nil) { if tab != 3 { navigationPosition = CGFloat(tab) } }
-        withAnimation(motion ? .timingCurve(0.4, 0, 0.2, 1, duration: 0.32) : nil) { recordReveal = tab == 1 ? 1 : 0 }
-        withAnimation(motion ? .easeOut(duration: 0.42) : nil) { glow = tab == 1 ? 1 : 0 }
+        let motion = theme.motion, k = Self.slow
+        withAnimation(motion ? .timingCurve(0.22, 1, 0.36, 1, duration: 0.28 * k) : nil) { if tab != 3 { navigationPosition = CGFloat(tab) } }
+        withAnimation(motion ? .timingCurve(0.4, 0, 0.2, 1, duration: 0.32 * k) : nil) { recordReveal = tab == 1 ? 1 : 0 }
+        withAnimation(motion ? .easeOut(duration: 0.42 * k) : nil) { glow = tab == 1 ? 1 : 0 }
     }
 
     func select(_ index: Int) {
         if model.tab == index { if subPage != 0 { subParent = 0; closePage() }; return }
         model.leaveTranscript()
         subPage = 0; subParent = 0
-        withAnimation(theme.motion ? .easeOut(duration: 0.26) : nil) { model.tab = index }
+        withAnimation(theme.motion ? .easeOut(duration: 0.26 * Self.slow) : nil) { model.tab = index }
     }
 
     func openPage(_ value: Int) {
@@ -163,7 +186,7 @@ struct WorkspaceView: View {
                     Button { model.newChat() } label: {
                         HStack(spacing: 6) { Icon(name: "ic_dock_plus", tint: theme.ON).frame(width: 18, height: 18); Text(L.s("ws_new_chat")) }
                     }
-                    .buttonStyle(VSButtonStyle(size: 17, minHeight: 46, foreground: theme.ON, horizontal: 18))
+                    .buttonStyle(VSButtonStyle(size: 17, minHeight: 46, foreground: theme.ON, horizontal: 18, keepsColorWhenDisabled: true))
                     .disabled(!enabled).opacity(enabled ? 1 : 0.45)
                 } else {
                     Button(L.s("ws_models")) { model.models() }
@@ -204,16 +227,24 @@ struct WorkspaceView: View {
 
     // MARK: Dock
 
+    /// Live chat: the dock and the record button keep clear of the rounded screen corners,
+    /// with a tight gap between them (iOS corners are much rounder than Android's).
+    private static let liveEdge: CGFloat = 16, liveGap: CGFloat = 6, recordDiameter: CGFloat = 70
+
     private func footer(width: CGFloat) -> some View {
-        let dockWidth = width > 500 ? 340 : max(1, width - 84)
+        let wide = width > 500
+        let restWidth = wide ? 340 : max(1, width - 84)
+        let barWidth = wide ? 340 + Self.liveGap + Self.recordDiameter : max(1, width - 2 * Self.liveEdge)
+        let liveWidth = wide ? 340 : max(1, barWidth - Self.liveGap - Self.recordDiameter)
+        let dockWidth = restWidth + (liveWidth - restWidth) * recordReveal
+        // Slide the dock from the centre to the bar's leading edge while it narrows.
+        let shift = (barWidth - liveWidth) / 2 * recordReveal
         let growth = Self.smooth(min(1, recordReveal / 0.82))
-        let diameter: CGFloat = 70
-        let size = max(1, diameter * growth)
+        let size = max(1, Self.recordDiameter * growth)
         let lit = model.recording || (model.transcript != nil && !model.recording && model.playback)
         let listen = model.transcript != nil && !model.recording
         return ZStack {
-            dock.frame(width: dockWidth)
-                .offset(x: -((width > 500 ? dockWidth + 78 : width - 6) - dockWidth) / 2 * recordReveal)
+            dock(width: dockWidth).frame(width: dockWidth).offset(x: -shift)
             Button {
                 if let transcript = model.transcript, !model.recording { model.playRecording(transcript.id, from: 0) } else { model.record() }
             } label: {
@@ -226,7 +257,7 @@ struct WorkspaceView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(PillPressStyle())
-            .frame(width: width > 500 ? dockWidth + 78 : width - 6, alignment: .trailing)
+            .frame(width: barWidth, alignment: .trailing)
             .opacity(recordReveal <= 0 ? 0 : 1)
             .disabled(!(model.tab == 1 && (model.recording || !model.busy)))
             .accessibilityHidden(model.tab != 1)
@@ -238,18 +269,31 @@ struct WorkspaceView: View {
 
     private static func smooth(_ x: CGFloat) -> CGFloat { x * x * (3 - 2 * x) }
 
-    private var dock: some View {
+    /// Selected slot under the finger while the droplet is dragged (nil when idle).
+    private var dragSlot: Int? { dropX.map { _ in Int(navigationPosition.rounded()) } }
+
+    private func dock(width: CGFloat) -> some View {
         let labels = [L.s("ws_home"), L.s("ws_live_chat"), L.s("ws_library")]
         let icons = ["figma_nav_home", "figma_nav_live", "figma_nav_list"]
         let sizes: [CGSize] = [CGSize(width: 25.93, height: 23.57), CGSize(width: 24, height: 23), CGSize(width: 22, height: 18)]
+        let slot = max(1, (width - 8) / 3)
+        let active = dragSlot ?? model.tab
         return HStack(spacing: 0) {
             ForEach(0..<3, id: \.self) { i in
                 Button { select(i) } label: {
                     VStack(spacing: 4) {
-                        Icon(name: icons[i], tint: model.tab == i ? theme.ACCENT : theme.MUTED)
-                            .frame(width: sizes[i].width, height: sizes[i].height).frame(width: 26, height: 24)
-                        Text(labels[i]).font(theme.font(12, bold: true)).foregroundStyle(model.tab == i ? theme.ACCENT : theme.MUTED)
-                            .lineLimit(1).minimumScaleFactor(0.8)
+                        // Both colours stay in the hierarchy so a tab change never swaps the views:
+                        // text and icons then move together with the dock (no separate text animation).
+                        ZStack {
+                            Icon(name: icons[i], tint: theme.MUTED).opacity(active == i ? 0 : 1)
+                            Icon(name: icons[i], tint: theme.ACCENT).opacity(active == i ? 1 : 0)
+                        }
+                        .frame(width: sizes[i].width, height: sizes[i].height).frame(width: 26, height: 24)
+                        ZStack {
+                            Text(labels[i]).foregroundStyle(theme.MUTED).opacity(active == i ? 0 : 1)
+                            Text(labels[i]).foregroundStyle(theme.ACCENT).opacity(active == i ? 1 : 0)
+                        }
+                        .font(theme.font(12, bold: true)).lineLimit(1).minimumScaleFactor(0.8)
                     }
                     .padding(.horizontal, 2).padding(.vertical, 7)
                     .frame(maxWidth: .infinity, minHeight: 62)
@@ -260,18 +304,51 @@ struct WorkspaceView: View {
             }
         }
         .padding(4)
-        .background(alignment: .leading) {
+        .background(alignment: .topLeading) {
             GeometryReader { proxy in
-                if model.tab != 3 {
-                    let slot = (proxy.size.width - 8) / 3
-                    RoundedRectangle(cornerRadius: 40).fill(theme.SELECTED)
-                        .frame(width: slot, height: proxy.size.height - 8)
+                if model.tab != 3 || dropX != nil {
+                    let lifted = dropX != nil
+                    RoundedRectangle(cornerRadius: 40)
+                        .fill(theme.SELECTED)
+                        .overlay(RoundedRectangle(cornerRadius: 40).strokeBorder(Color.white.opacity(lifted ? 0.22 : 0), lineWidth: 1))
+                        .shadow(color: .black.opacity(lifted ? 0.35 : 0), radius: lifted ? 10 : 0, y: lifted ? 4 : 0)
+                        .frame(width: slot, height: max(1, proxy.size.height - 8))
+                        .scaleEffect(lifted ? CGSize(width: 1.12, height: 1.16) : CGSize(width: 1, height: 1))
                         .offset(x: 4 + navigationPosition * slot, y: 4)
+                        .animation(theme.motion ? .spring(response: 0.28, dampingFraction: 0.7) : nil, value: lifted)
                 }
             }
         }
         .background(RoundedRectangle(cornerRadius: 48).fill(theme.DOCK))
         .overlay(RoundedRectangle(cornerRadius: 48).strokeBorder(theme.STROKE, lineWidth: 1))
+        .simultaneousGesture(dropGesture(slot: slot))
+        .animation(nil, value: model.tab)
+    }
+
+    /// Long press lifts the selection into a droplet that follows the finger; release opens the tab under it.
+    private func dropGesture(slot: CGFloat) -> some Gesture {
+        LongPressGesture(minimumDuration: 0.25)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
+            .onChanged { value in
+                guard case .second(true, let drag) = value else { return }
+                let x = drag?.location.x ?? (4 + (CGFloat(min(model.tab, 2)) + 0.5) * slot)
+                let position = min(2, max(0, (x - 4) / slot - 0.5))
+                if dropX == nil {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    withAnimation(theme.motion ? .spring(response: 0.25, dampingFraction: 0.75) : nil) { navigationPosition = position }
+                } else {
+                    if Int(position.rounded()) != Int(navigationPosition.rounded()) { UISelectionFeedbackGenerator().selectionChanged() }
+                    navigationPosition = position
+                }
+                dropX = x
+            }
+            .onEnded { value in
+                guard dropX != nil else { return }
+                let target = Int(navigationPosition.rounded())
+                dropX = nil
+                withAnimation(theme.motion ? .timingCurve(0.22, 1, 0.36, 1, duration: 0.28) : nil) { navigationPosition = CGFloat(target) }
+                if target != model.tab { select(target) }
+            }
     }
 }
 
