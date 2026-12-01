@@ -243,8 +243,10 @@ struct WorkspaceView: View {
         let size = max(1, Self.recordDiameter * growth)
         let lit = model.recording || (model.transcript != nil && !model.recording && model.playback)
         let listen = model.transcript != nil && !model.recording
-        return ZStack {
+        return DockGlassContainer(spacing: Self.liveGap) {
+          ZStack {
             dock(width: dockWidth).frame(width: dockWidth).offset(x: -shift)
+            if recordReveal > 0.001 {
             Button {
                 if let transcript = model.transcript, !model.recording { model.playRecording(transcript.id, from: 0) } else { model.record() }
             } label: {
@@ -252,18 +254,19 @@ struct WorkspaceView: View {
                      tint: lit ? theme.ON : listen ? theme.ACCENT : theme.MUTED)
                     .frame(width: 26 * growth, height: 26 * growth)
                     .frame(width: size, height: size)
-                    .background(Circle().fill(lit ? theme.ACCENT : theme.DOCK))
-                    .overlay(Circle().strokeBorder(theme.STROKE, lineWidth: 1))
+                    .modifier(DockGlass(shape: Circle(), fill: lit ? theme.ACCENT : theme.DOCK, tint: lit ? theme.ACCENT : nil))
                     .contentShape(Circle())
             }
             .buttonStyle(PillPressStyle())
             .frame(width: barWidth, alignment: .trailing)
-            .opacity(recordReveal <= 0 ? 0 : 1)
             .disabled(!(model.tab == 1 && (model.recording || !model.busy)))
             .accessibilityHidden(model.tab != 1)
             .accessibilityLabel(L.s(model.recording ? "ws_stop_recording" : listen ? (model.playback ? "ws_stop" : "ws_listen") : "ws_start_recording"))
+            }
+          }
         }
         .frame(maxWidth: .infinity)
+        .overlay(alignment: .topLeading) { droplet(width: dockWidth, shift: shift, screen: width) }
         .padding(.top, 8).padding(.bottom, 16)
     }
 
@@ -271,6 +274,20 @@ struct WorkspaceView: View {
 
     /// Selected slot under the finger while the droplet is dragged (nil when idle).
     private var dragSlot: Int? { dropX.map { _ in Int(navigationPosition.rounded()) } }
+
+    private func tabLabel(_ i: Int, active: Bool) -> some View {
+        let labels = [L.s("ws_home"), L.s("ws_live_chat"), L.s("ws_library")]
+        let icons = ["figma_nav_home", "figma_nav_live", "figma_nav_list"]
+        let sizes: [CGSize] = [CGSize(width: 25.93, height: 23.57), CGSize(width: 24, height: 23), CGSize(width: 22, height: 18)]
+        let k = min(max(i, 0), 2)
+        return VStack(spacing: 4) {
+            Icon(name: icons[k], tint: active ? theme.ACCENT : theme.MUTED)
+                .frame(width: sizes[k].width, height: sizes[k].height).frame(width: 26, height: 24)
+            Text(labels[k]).font(theme.font(12, bold: true)).foregroundStyle(active ? theme.ACCENT : theme.MUTED)
+                .lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .padding(.horizontal, 2)
+    }
 
     private func dock(width: CGFloat) -> some View {
         let labels = [L.s("ws_home"), L.s("ws_live_chat"), L.s("ws_library")]
@@ -306,23 +323,46 @@ struct WorkspaceView: View {
         .padding(4)
         .background(alignment: .topLeading) {
             GeometryReader { proxy in
-                if model.tab != 3 || dropX != nil {
-                    let lifted = dropX != nil
-                    RoundedRectangle(cornerRadius: 40)
-                        .fill(theme.SELECTED)
-                        .overlay(RoundedRectangle(cornerRadius: 40).strokeBorder(Color.white.opacity(lifted ? 0.22 : 0), lineWidth: 1))
-                        .shadow(color: .black.opacity(lifted ? 0.35 : 0), radius: lifted ? 10 : 0, y: lifted ? 4 : 0)
+                if model.tab != 3 && dropX == nil {
+                    RoundedRectangle(cornerRadius: 40).fill(theme.SELECTED)
                         .frame(width: slot, height: max(1, proxy.size.height - 8))
-                        .scaleEffect(lifted ? CGSize(width: 1.12, height: 1.16) : CGSize(width: 1, height: 1))
                         .offset(x: 4 + navigationPosition * slot, y: 4)
-                        .animation(theme.motion ? .spring(response: 0.28, dampingFraction: 0.7) : nil, value: lifted)
                 }
             }
         }
-        .background(RoundedRectangle(cornerRadius: 48).fill(theme.DOCK))
-        .overlay(RoundedRectangle(cornerRadius: 48).strokeBorder(theme.STROKE, lineWidth: 1))
+        .modifier(DockGlass(shape: RoundedRectangle(cornerRadius: 48), fill: theme.DOCK))
         .simultaneousGesture(dropGesture(slot: slot))
         .animation(nil, value: model.tab)
+    }
+
+    /// Long-press lens, drawn outside the glass container so it stays a separate droplet
+    /// over the tabs instead of merging into the dock's glass.
+    private func droplet(width: CGFloat, shift: CGFloat, screen: CGFloat) -> some View {
+        let slot = max(1, (width - 8) / 3)
+        let left = (screen - width) / 2 - shift
+        return ZStack(alignment: .topLeading) {
+            if dropX != nil {
+                // Like the system tab bar lens: the tab under the finger is drawn sharp on top of the glass.
+                DockDroplet(fallback: theme.SELECTED)
+                    .overlay(alignment: .leading) {
+                        // The tab row continues under the lens and is magnified with it.
+                        HStack(spacing: 0) {
+                            ForEach(0..<3, id: \.self) { i in
+                                tabLabel(i, active: i == (dragSlot ?? model.tab)).frame(width: slot)
+                            }
+                        }
+                        .offset(x: -navigationPosition * slot)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 40))
+                    .frame(width: slot, height: 62)
+                    .scaleEffect(CGSize(width: 1.14, height: 1.18))
+                    .offset(x: left + 4 + navigationPosition * slot, y: 4)
+                    .transition(.scale(scale: 0.86).combined(with: .opacity))
+            }
+        }
+        .frame(width: screen, height: 70, alignment: .topLeading)
+        .allowsHitTesting(false)
+        .animation(theme.motion ? .spring(response: 0.3, dampingFraction: 0.72) : nil, value: dropX != nil)
     }
 
     /// Long press lifts the selection into a droplet that follows the finger; release opens the tab under it.
@@ -349,6 +389,46 @@ struct WorkspaceView: View {
                 withAnimation(theme.motion ? .timingCurve(0.22, 1, 0.36, 1, duration: 0.28) : nil) { navigationPosition = CGFloat(target) }
                 if target != model.tab { select(target) }
             }
+    }
+}
+
+/// System Liquid Glass (iOS 26+) for the dock surfaces; earlier systems keep the Android-drawn fill and stroke.
+private struct DockGlass<S: Shape>: ViewModifier {
+    @ObservedObject private var theme = AppTheme.shared
+    let shape: S
+    let fill: Color
+    var tint: Color? = nil
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular.tint(tint).interactive(), in: shape)
+        } else {
+            content.background(shape.fill(fill)).overlay(shape.stroke(theme.STROKE, lineWidth: 1))
+        }
+    }
+}
+
+/// Lets the dock and the record button blend and morph into each other as real glass does.
+private struct DockGlassContainer<Content: View>: View {
+    let spacing: CGFloat
+    @ViewBuilder let content: Content
+    var body: some View {
+        if #available(iOS 26.0, *) { GlassEffectContainer(spacing: spacing) { content } } else { content }
+    }
+}
+
+/// Selection lifted under the finger: a Liquid Glass lens on iOS 26+, a raised pill before.
+private struct DockDroplet: View {
+    let fallback: Color
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 40)
+        if #available(iOS 26.0, *) {
+            Color.clear.glassEffect(.regular.interactive(), in: shape)
+        } else {
+            shape.fill(fallback)
+                .overlay(shape.strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
+                .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+        }
     }
 }
 
