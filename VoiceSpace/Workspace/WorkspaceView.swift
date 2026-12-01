@@ -22,6 +22,11 @@ struct WorkspaceView: View {
     @State private var recordReveal: CGFloat = 0
     @State private var navigationPosition: CGFloat = 0
     @State private var dropX: CGFloat?
+    /// Set while the bubble is dragged and briefly after: the tab button where the drag began would
+    /// otherwise fire on release (iOS keeps buttons pressed ~70pt outside) and undo the new selection.
+    @State private var dropTapGuard = false
+    /// Resets on cancellation as well as on release; SwiftUI calls onEnded only for the latter.
+    @GestureState private var dropTouching = false
     @State private var topFade: Double = 0
     @State private var bottomFade: Double = 0
 
@@ -100,6 +105,13 @@ struct WorkspaceView: View {
                 // Freeze the long-press droplet mid-drag at slot position VSDrop (0...2).
                 let position = CGFloat(UserDefaults.standard.double(forKey: "VSDrop"))
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { navigationPosition = position; dropX = 1 }
+            }
+            if UserDefaults.standard.bool(forKey: "VSDragTest") {
+                // Drag from the selected tab to the last one, then deliver the stray tap of the origin button.
+                let slot = (min(340, root(width: UIScreen.main.bounds.width)) - 8) / 3
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { moveDrop(to: 4 + slot * 0.5, slot: slot) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { moveDrop(to: 4 + slot * 2.5, slot: slot) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.1) { endDrop(); if !dropTapGuard { select(0) } }
             }
             if UserDefaults.standard.object(forKey: "VSSwitch") != nil {
                 let target = UserDefaults.standard.integer(forKey: "VSSwitch")
@@ -270,6 +282,10 @@ struct WorkspaceView: View {
         .padding(.top, 8).padding(.bottom, 16)
     }
 
+    #if DEBUG
+    private func root(width: CGFloat) -> CGFloat { width > 500 ? 340 : max(1, width - 84) }
+    #endif
+
     private static func smooth(_ x: CGFloat) -> CGFloat { x * x * (3 - 2 * x) }
 
     /// Selected slot under the finger while the droplet is dragged (nil when idle).
@@ -297,7 +313,7 @@ struct WorkspaceView: View {
         let active = dragSlot ?? model.tab
         return HStack(spacing: 0) {
             ForEach(0..<3, id: \.self) { i in
-                Button { select(i) } label: {
+                Button { if !dropTapGuard { select(i) } } label: {
                     VStack(spacing: 4) {
                         // Both colours stay in the hierarchy so a tab change never swaps the views:
                         // text and icons then move together with the dock (no separate text animation).
@@ -333,6 +349,7 @@ struct WorkspaceView: View {
         .modifier(DockGlass(shape: RoundedRectangle(cornerRadius: 48), fill: theme.DOCK))
         .simultaneousGesture(dropGesture(slot: slot))
         .simultaneousGesture(selectedDragGesture(slot: slot))
+        .onChange(of: dropTouching) { _, touching in if !touching { endDrop() } }
         .animation(nil, value: model.tab)
     }
 
@@ -374,6 +391,7 @@ struct WorkspaceView: View {
                 guard case .second(true, let drag) = value else { return }
                 moveDrop(to: drag?.location.x ?? (4 + (CGFloat(min(model.tab, 2)) + 0.5) * slot), slot: slot)
             }
+            .updating($dropTouching) { _, touching, _ in touching = true }
             .onEnded { _ in endDrop() }
     }
 
@@ -385,12 +403,14 @@ struct WorkspaceView: View {
                 guard dropX != nil || (model.tab != 3 && start == model.tab) else { return }
                 moveDrop(to: value.location.x, slot: slot)
             }
+            .updating($dropTouching) { _, touching, _ in touching = true }
             .onEnded { _ in endDrop() }
     }
 
     private func moveDrop(to x: CGFloat, slot: CGFloat) {
         let position = min(2, max(0, (x - 4) / slot - 0.5))
         if dropX == nil {
+            dropTapGuard = true
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             withAnimation(theme.motion ? .spring(response: 0.25, dampingFraction: 0.75) : nil) { navigationPosition = position }
         } else {
@@ -406,6 +426,7 @@ struct WorkspaceView: View {
         dropX = nil
         withAnimation(theme.motion ? .timingCurve(0.22, 1, 0.36, 1, duration: 0.28) : nil) { navigationPosition = CGFloat(target) }
         if target != model.tab { select(target) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { dropTapGuard = false }
     }
 }
 
