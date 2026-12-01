@@ -50,6 +50,17 @@ final class AuthClient {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 10
         configuration.timeoutIntervalForResource = 20
+        #if DEBUG
+        // Local CONNECT proxy (scripts/dev-proxy) resolves names on the host, where the DNS
+        // works even when the simulator is behind a TUN VPN. TLS keeps its SNI through CONNECT.
+        let proxyPort = UserDefaults.standard.integer(forKey: "VSPROXY")
+        if proxyPort > 0 {
+            configuration.connectionProxyDictionary = [
+                "HTTPEnable": 1, "HTTPProxy": "127.0.0.1", "HTTPPort": proxyPort,
+                "HTTPSEnable": 1, "HTTPSProxy": "127.0.0.1", "HTTPSPort": proxyPort,
+            ]
+        }
+        #endif
         session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
     }
 
@@ -78,7 +89,20 @@ final class AuthClient {
         }
         let data: Data, response: URLResponse
         do { (data, response) = try await session.data(for: request) }
-        catch { throw AuthError("network_error") }
+        catch {
+            NSLog("VS request error %@: %@", path, String(describing: error))
+            #if DEBUG
+            if let fallback = try? await Self.resolveViaDoh(request.url?.host) {
+                Self.fallbackHost = fallback.host
+                var ipRequest = request
+                ipRequest.url = URL(string: "https://\(fallback.ip)\(path)\(fallback.query)")!
+                ipRequest.setValue(fallback.host, forHTTPHeaderField: "Host")
+                (data, response) = try await session.data(for: ipRequest)
+            } else { throw AuthError("network_error") }
+            #else
+            throw AuthError("network_error")
+            #endif
+        }
         guard let http = response as? HTTPURLResponse else { throw AuthError("network_error") }
         guard data.count <= 65536,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -117,8 +141,40 @@ final class AuthClient {
 
     func clear() { SecItemDelete(query as CFDictionary) }
 
+    #if DEBUG
+    /// Simulators behind a TUN VPN cannot resolve names (only IP traffic flows); resolve over
+    /// Google DoH and connect by IP, validating the certificate against the real host name.
+    static var fallbackHost: String?
+
+    static func resolveViaDoh(_ host: String?) async throws -> (host: String, ip: String, query: String)? {
+        guard let host, let url = URL(string: "https://8.8.8.8/resolve?name=\(host)&type=A") else { return nil }
+        let (data, response) = try await URLSession.shared.data(from: url)
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let answers = json["Answer"] as? [[String: Any]] else { return nil }
+        guard let ip = answers.compactMap({ $0["data"] as? String }).first(where: { !$0.contains(":") }) else { return nil }
+        return (host, ip, "")
+    }
+    #endif
+
     private final class NoRedirects: NSObject, URLSessionTaskDelegate {
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest) async -> URLRequest? { nil }
+        #if DEBUG
+        func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+            if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+               let trust = challenge.protectionSpace.serverTrust,
+               let host = AuthClient.fallbackHost {
+                var error: CFError?
+                SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, host as CFString))
+                if SecTrustEvaluateWithError(trust, &error) {
+                    return (.useCredential, URLCredential(trust: trust))
+                }
+                NSLog("VS trust failed for %@: %@", host, String(describing: error))
+                return (.cancelAuthenticationChallenge, nil)
+            }
+            return (.performDefaultHandling, nil)
+        }
+        #endif
     }
 }

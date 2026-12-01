@@ -63,7 +63,13 @@ struct RootView: View {
         // Debug-only entry for UI checks: -VSScreen onboarding|login|workspace, -VSTab 0...3, -VSDialog models|message|signin|incomplete, -VSOpen <id>, -VSPage 1...6
         switch UserDefaults.standard.string(forKey: "VSScreen") {
         case "onboarding": screen = .onboarding(0); return
-        case "login": screen = .login; return
+        case "login":
+            screen = .login
+            if let provider = UserDefaults.standard.string(forKey: "VSLogin") {
+                NSLog("VS login debug provider: %@", provider)
+                Task { try? await Task.sleep(nanoseconds: 1_500_000_000); NSLog("VS login begin: %@", provider); auth.begin(provider) }
+            }
+            return
         case "workspace": open(AuthUser(id: "device", name: L.s("op_local_account")), local: true); return
         default: break
         }
@@ -90,6 +96,7 @@ struct RootView: View {
                 case "models": model.models()
                 case "message": model.message(L.s("op_models_downloaded"), L.s("op_models_downloaded_detail"))
                 case "signin": model.signOut()
+                case "record": model.record()
                 case "incomplete": model.message(L.s("op_download_incomplete"), "/data/user/0/com.voicespace.app/no_backup/speech-compact-v2/v3_e2e_rnnt_encoder.int8.onnx: open failed: EACCES (Permission denied)")
                 default: break
                 }

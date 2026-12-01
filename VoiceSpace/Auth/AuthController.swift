@@ -15,7 +15,7 @@ final class AuthController: NSObject, ObservableObject {
     private var resumed = false, running = false
     private var generation = 0
     private var poll: Task<Void, Never>?
-    private var browser: ASWebAuthenticationSession?
+    private var browserOpen = false
 
     init(client: AuthClient = AuthClient()) { self.client = client }
 
@@ -29,10 +29,12 @@ final class AuthController: NSObject, ObservableObject {
         running = true
         busy = true
         let version = generation
+        NSLog("VS execute start running=%d", running ? 1 : 0)
         Task {
+            NSLog("VS execute task begin")
             let completion: () -> Void
-            do { completion = try await work() }
-            catch {
+            do { completion = try await work(); NSLog("VS execute work ok") }
+            catch { NSLog("VS execute work error: %@", String(describing: error))
                 let code = (error as? AuthError)?.code ?? "network_error"
                 completion = { self.error = code }
             }
@@ -45,6 +47,13 @@ final class AuthController: NSObject, ObservableObject {
 
     func begin(_ provider: String) {
         guard configured else { error = "provider_not_configured"; return }
+        // A fresh attempt must interrupt any leftover waiting loop (stale requestId in Keychain),
+        // otherwise execute() below would be dropped while running stays busy.
+        generation += 1
+        poll?.cancel(); poll = nil
+        waiting = false
+        running = false
+        busy = false
         execute { [client] in
             let verifier = AuthClient.random()
             let response = try await client.request("/auth/start", body: ["provider": provider, "challenge": AuthClient.challenge(verifier)])
@@ -117,7 +126,7 @@ final class AuthController: NSObject, ObservableObject {
         // Serial: the queued clear wins even if an exchange is in progress.
         generation += 1
         poll?.cancel(); poll = nil
-        browser?.cancel(); browser = nil
+        browserOpen = false
         let client = client
         Task.detached {
             // Local cancellation must work offline; server requests expire.
@@ -150,17 +159,16 @@ final class AuthController: NSObject, ObservableObject {
               ["accounts.google.com", "oauth.telegram.org"].contains(url.host ?? "") else {
             cancel(); error = "browser_unavailable"; return
         }
-        let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "voicespace") { [weak self] _, _ in
-            Task { @MainActor in
-                self?.browser = nil
-                // The server page links back to voicespace://auth/return; either way, ask the server.
-                self?.restore()
+        // The simulator's ASWebAuthenticationSession finishes immediately without presenting a
+        // browser (iOS 27), so open Safari directly; the server page links back to
+        // voicespace://auth/return, which the app routes to restore().
+        NSLog("VS open browser: %@", url.absoluteString)
+        UIApplication.shared.open(url) { [weak self] opened in
+            NSLog("VS open browser result: %@", opened ? "ok" : "failed")
+            if !opened {
+                Task { @MainActor in self?.cancel(); self?.error = "browser_unavailable" }
             }
         }
-        session.presentationContextProvider = self
-        session.prefersEphemeralWebBrowserSession = false
-        browser = session
-        if !session.start() { cancel(); error = "browser_unavailable" }
     }
 
     static func message(_ code: String) -> String {
