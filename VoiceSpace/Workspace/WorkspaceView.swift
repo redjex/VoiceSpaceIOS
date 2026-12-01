@@ -332,6 +332,7 @@ struct WorkspaceView: View {
         }
         .modifier(DockGlass(shape: RoundedRectangle(cornerRadius: 48), fill: theme.DOCK))
         .simultaneousGesture(dropGesture(slot: slot))
+        .simultaneousGesture(selectedDragGesture(slot: slot))
         .animation(nil, value: model.tab)
     }
 
@@ -371,24 +372,40 @@ struct WorkspaceView: View {
             .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
             .onChanged { value in
                 guard case .second(true, let drag) = value else { return }
-                let x = drag?.location.x ?? (4 + (CGFloat(min(model.tab, 2)) + 0.5) * slot)
-                let position = min(2, max(0, (x - 4) / slot - 0.5))
-                if dropX == nil {
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    withAnimation(theme.motion ? .spring(response: 0.25, dampingFraction: 0.75) : nil) { navigationPosition = position }
-                } else {
-                    if Int(position.rounded()) != Int(navigationPosition.rounded()) { UISelectionFeedbackGenerator().selectionChanged() }
-                    navigationPosition = position
-                }
-                dropX = x
+                moveDrop(to: drag?.location.x ?? (4 + (CGFloat(min(model.tab, 2)) + 0.5) * slot), slot: slot)
             }
-            .onEnded { value in
-                guard dropX != nil else { return }
-                let target = Int(navigationPosition.rounded())
-                dropX = nil
-                withAnimation(theme.motion ? .timingCurve(0.22, 1, 0.36, 1, duration: 0.28) : nil) { navigationPosition = CGFloat(target) }
-                if target != model.tab { select(target) }
+            .onEnded { _ in endDrop() }
+    }
+
+    /// Dragging that starts on the selected tab picks the bubble up immediately, without a long press.
+    private func selectedDragGesture(slot: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .local)
+            .onChanged { value in
+                let start = Int(min(2, max(0, (value.startLocation.x - 4) / slot)))
+                guard dropX != nil || (model.tab != 3 && start == model.tab) else { return }
+                moveDrop(to: value.location.x, slot: slot)
             }
+            .onEnded { _ in endDrop() }
+    }
+
+    private func moveDrop(to x: CGFloat, slot: CGFloat) {
+        let position = min(2, max(0, (x - 4) / slot - 0.5))
+        if dropX == nil {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            withAnimation(theme.motion ? .spring(response: 0.25, dampingFraction: 0.75) : nil) { navigationPosition = position }
+        } else {
+            if Int(position.rounded()) != Int(navigationPosition.rounded()) { UISelectionFeedbackGenerator().selectionChanged() }
+            navigationPosition = position
+        }
+        dropX = x
+    }
+
+    private func endDrop() {
+        guard dropX != nil else { return }
+        let target = Int(navigationPosition.rounded())
+        dropX = nil
+        withAnimation(theme.motion ? .timingCurve(0.22, 1, 0.36, 1, duration: 0.28) : nil) { navigationPosition = CGFloat(target) }
+        if target != model.tab { select(target) }
     }
 }
 
