@@ -299,15 +299,25 @@ struct AppearancePage: View {
                     HStack(spacing: 0) {
                         let names = ["set_size_small", "set_size_normal", "set_size_large", "set_size_xlarge"]
                         ForEach(0..<AppTheme.textScales.count, id: \.self) { i in
-                            Button { theme.setText(i) } label: {
+                            Button {
+                                withAnimation(theme.motion ? .spring(response: 0.34, dampingFraction: 0.82) : nil) { theme.setText(i) }
+                            } label: {
                                 Text("A").font(.custom("Matter-SemiBold", fixedSize: CGFloat(13 + i * 3)))
                                     .foregroundStyle(theme.text == i ? theme.ON : theme.INK)
                                     .frame(maxWidth: .infinity, minHeight: 40)
-                                    .background(RoundedRectangle(cornerRadius: 20).fill(theme.text == i ? theme.ACCENT : .clear))
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(theme.text == i ? L.s("ws_selected_destination", L.s(names[i])) : L.s(names[i]))
+                        }
+                    }
+                    // One pill that slides between the sizes instead of a fill per option.
+                    .background(alignment: .leading) {
+                        GeometryReader { proxy in
+                            let slot = proxy.size.width / CGFloat(AppTheme.textScales.count)
+                            RoundedRectangle(cornerRadius: 20).fill(theme.ACCENT)
+                                .frame(width: slot, height: proxy.size.height)
+                                .offset(x: slot * CGFloat(theme.text))
                         }
                     }
                     .padding(2).background(RoundedRectangle(cornerRadius: 22).fill(theme.OFF)).padding(.top, 10)
