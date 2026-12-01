@@ -287,7 +287,7 @@
 					"-weak_framework",
 					CoreML,
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.voicespace.app;
+				PRODUCT_BUNDLE_IDENTIFIER = com.redjex.voicespace;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -321,7 +321,7 @@
 					"-weak_framework",
 					CoreML,
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.voicespace.app;
+				PRODUCT_BUNDLE_IDENTIFIER = com.redjex.voicespace;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -338,7 +338,7 @@
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = com.voicespace.app.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.redjex.voicespace.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_OBJC_BRIDGING_HEADER = "Config/VoiceSpace-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
@@ -353,7 +353,7 @@
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = com.voicespace.app.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = com.redjex.voicespace.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_OBJC_BRIDGING_HEADER = "Config/VoiceSpace-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
