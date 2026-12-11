@@ -2,15 +2,20 @@ import CryptoKit
 import Foundation
 import Security
 
-struct AuthUser: Equatable {
+struct AuthUser: Codable, Equatable {
     let id: String
     let name: String
     var avatarUrl: String? = nil
+    var provider: String? = nil
 
-    init(id: String, name: String, avatarUrl: String? = nil) { self.id = id; self.name = name; self.avatarUrl = avatarUrl }
+    init(id: String, name: String, avatarUrl: String? = nil, provider: String? = nil) {
+        self.id = id; self.name = name; self.avatarUrl = avatarUrl; self.provider = provider
+    }
     init?(json: Any?) {
         guard let user = json as? [String: Any], let id = user["id"] as? String, !id.isEmpty else { return nil }
-        self.init(id: id, name: user["name"] as? String ?? "", avatarUrl: user["avatarUrl"] as? String)
+        self.init(id: id, name: user["name"] as? String ?? "",
+                  avatarUrl: user["avatarUrl"] as? String,
+                  provider: user["provider"] as? String)
     }
 }
 
@@ -25,6 +30,7 @@ struct AuthState: Codable, Equatable {
     var verifier: String?
     var expires: Int64?
     var token: String?
+    var user: AuthUser? = nil
 }
 
 /// Provider secrets never enter the application.

@@ -1,21 +1,12 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Port of RecordingsView: tabs 0 Home, 1 Live chat, 2 Finished, 3 Settings; settings sub pages.
+/// Port of RecordingsView: tabs 0 Home, 1 Live chat, 2 Finished, 3 Settings; in-app sub pages.
 struct WorkspaceView: View {
     @ObservedObject var model: WorkspaceModel
     @ObservedObject var theme = AppTheme.shared
-    @State private var subPage: Int = {
-        #if DEBUG
-        return UserDefaults.standard.integer(forKey: "VSPage")
-        #else
-        return 0
-        #endif
-    }()
-    @State private var subParent = 0
     @State private var settingsReturnTab = 0
     @State private var showImporter = false
-    @State private var legal = false
     /// Header: 10 + 46 + 12; dock: 8 + (4 + 62 + 4) + 16 (dp == pt).
     static let footerHeight: CGFloat = 94
     @State private var glow: Double = 0
@@ -39,13 +30,16 @@ struct WorkspaceView: View {
                     ScrollView(showsIndicators: false) {
                         VStack(alignment: .leading, spacing: 0) {
                             Color.clear.frame(height: 0).id("top")
+                            if !model.bannerTitle.isEmpty || !model.bannerMessage.isEmpty {
+                                bannerCard
+                            }
                             content(width: root.size.width)
                             Color.clear.frame(height: 0).id("bottom")
                         }
                         .padding(.horizontal, 17)
-                        .padding(.top, (model.tab == 3 && subPage == 0 ? insets.top : insets.top + headerHeight) + pageTop)
+                        .padding(.top, (model.tab == 3 && model.subPage == 0 ? insets.top : insets.top + headerHeight) + pageTop)
                         .padding(.bottom, bottomInset + Self.footerHeight + 20)
-                        .id("\(model.tab)-\(subPage)")
+                        .id("\(model.tab)-\(model.subPage)")
                         .transition(.opacity)
                         .background(GeometryReader { content in
                             Color.clear.preference(key: ScrollExtent.self, value: content.frame(in: .named("workspace-scroll")))
@@ -60,15 +54,17 @@ struct WorkspaceView: View {
                             withAnimation(theme.motion ? .linear(duration: 0.2) : nil) { topFade = top; bottomFade = bottom }
                         }
                     }
-                    .mask(EdgeFade(top: model.tab == 3 && subPage == 0 ? insets.top : insets.top + headerHeight, bottom: bottomInset + Self.footerHeight,
+                    .mask(EdgeFade(top: model.tab == 3 && model.subPage == 0 ? insets.top : insets.top + headerHeight, bottom: bottomInset + Self.footerHeight,
                                    topOpacity: topFade, bottomOpacity: bottomFade))
                     .onChange(of: model.transcript?.segments.count) { _, _ in
-                        if model.tab == 1 && (model.recording || model.busy) { withAnimation { reader.scrollTo("bottom", anchor: .bottom) } }
+                        if model.tab == 1 && model.subPage == 0 && (model.recording || model.busy) {
+                            withAnimation { reader.scrollTo("bottom", anchor: .bottom) }
+                        }
                     }
                 }
                 .ignoresSafeArea()
-                if model.tab == 1 { liveHint(width: root.size.width) }
-                if subPage != 0 || model.tab != 3 {
+                if model.tab == 1 && model.subPage == 0 { liveHint(width: root.size.width) }
+                if model.subPage != 0 || model.tab != 3 {
                     topBar.padding(.top, insets.top)
                         .frame(maxHeight: .infinity, alignment: .top)
                 }
@@ -84,18 +80,24 @@ struct WorkspaceView: View {
         .fileExporter(isPresented: Binding(get: { model.exportPayload != nil }, set: { if !$0 { model.exportPayload = nil } }),
                       document: TextDocument(text: model.exportPayload?.text ?? ""), contentType: .plainText,
                       defaultFilename: (model.exportPayload?.name ?? "VoiceSpace") + ".txt") { result in
-            if case .failure = result { model.message(L.s("op_export_title"), L.s("op_export_error")) }
+            switch result {
+            case .success:
+                model.setExportStatus(L.s("op_export_saved"), error: false)
+            case .failure(let error):
+                if (error as? CocoaError)?.code != .userCancelled {
+                    model.setExportStatus(L.s("op_export_error"), error: true)
+                }
+            }
         }
         .sheet(isPresented: Binding(get: { model.shareText != nil }, set: { if !$0 { model.shareText = nil } })) {
             ShareSheet(items: [model.shareText ?? ""])
         }
-        .sheet(isPresented: $legal) { LegalSheet() }
-        .overlay { if let dialog = model.dialog { MaterialDialogView(dialog: dialog) { model.dialog = nil } } }
-        .overlay { if let progress = model.progress { ProgressDialog(progress: progress, cancel: model.cancelJob) } }
         .onChange(of: model.tab) { old, new in
             if new == 3 { settingsReturnTab = old }
-            if new == 1 || new == 2 { subPage = 0; subParent = 0 }
             animateTab(new)
+        }
+        .onChange(of: theme.language) { _, _ in
+            model.refreshModels()
         }
         .onAppear {
             glow = model.tab == 1 ? 1 : 0; recordReveal = model.tab == 1 ? 1 : 0; navigationPosition = CGFloat(min(model.tab, 2))
@@ -122,8 +124,8 @@ struct WorkspaceView: View {
     }
 
     /// Measured Android top bars: workspace header 70dp (48dp MaterialButton), settings page header 68dp.
-    private var headerHeight: CGFloat { subPage != 0 ? 68 : 70 }
-    private var pageTop: CGFloat { subPage != 0 ? 8 : model.tab == 3 ? 11 : model.tab == 1 ? 25 : 16 }
+    private var headerHeight: CGFloat { model.subPage != 0 ? 68 : 70 }
+    private var pageTop: CGFloat { model.subPage != 0 ? 8 : model.tab == 3 ? 11 : model.tab == 1 ? 25 : 16 }
 
     private static var slow: Double {
         #if DEBUG
@@ -141,24 +143,54 @@ struct WorkspaceView: View {
     }
 
     func select(_ index: Int) {
-        if model.tab == index { if subPage != 0 { subParent = 0; closePage() }; return }
+        if model.tab == index {
+            if model.subPage != 0 { model.resetPages(animated: true) }
+            return
+        }
         model.leaveTranscript()
-        subPage = 0; subParent = 0
+        model.resetPages(animated: false)
         withAnimation(theme.motion ? .easeOut(duration: 0.26 * Self.slow) : nil) { model.tab = index }
     }
 
     func openPage(_ value: Int) {
-        subParent = subPage
-        withAnimation(theme.motion ? .easeOut(duration: 0.22) : nil) { subPage = value }
+        model.openPage(value)
     }
 
     func closePage() {
-        withAnimation(theme.motion ? .easeOut(duration: 0.22) : nil) { subPage = subParent; subParent = 0 }
+        model.closePage()
     }
 
     /// Back gesture/navigation (RecordingsView.navigateBack).
     func navigateBack() {
-        if subPage != 0 { closePage() } else if model.tab == 3 { select(settingsReturnTab) } else if model.tab != 0 { select(0) }
+        if model.subPage != 0 { model.closePage() } else if model.tab == 3 { select(settingsReturnTab) } else if model.tab != 0 { select(0) }
+    }
+
+    // MARK: Banner
+
+    private var bannerCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !model.bannerTitle.isEmpty {
+                WText(model.bannerTitle, size: 16, bold: true, color: theme.INK)
+            }
+            if !model.bannerMessage.isEmpty {
+                Text(model.bannerMessage)
+                    .font(theme.font(14, bold: false))
+                    .foregroundStyle(theme.MUTED)
+                    .lineSpacing(14 * theme.scale * 0.18)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, model.bannerTitle.isEmpty ? 0 : 4)
+            }
+            HStack {
+                Spacer(minLength: 0)
+                Button(L.s("op_ok")) { model.dismissBanner() }
+                    .buttonStyle(VSButtonStyle(primary: false, size: 14, minHeight: 42, fill: theme.OFF, foreground: theme.INK, horizontal: 18))
+            }
+            .padding(.top, 10)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 18).padding(.vertical, 14)
+        .background(RoundedRectangle(cornerRadius: 28).fill(theme.SURFACE))
+        .padding(.bottom, 12)
     }
 
     // MARK: Background
@@ -175,8 +207,8 @@ struct WorkspaceView: View {
     // MARK: Header
 
     @ViewBuilder private var topBar: some View {
-        if subPage != 0 {
-            SettingsPages(model: model, workspace: self, legal: $legal).header(subPage)
+        if model.subPage != 0 {
+            SettingsPages(model: model).header(model.subPage)
                 .padding(.horizontal, 17).padding(.top, 10).padding(.bottom, 12)
         } else {
             HStack(spacing: 0) {
@@ -201,7 +233,7 @@ struct WorkspaceView: View {
                     .buttonStyle(VSButtonStyle(size: 17, minHeight: 46, foreground: theme.ON, horizontal: 18, keepsColorWhenDisabled: true))
                     .disabled(!enabled).opacity(enabled ? 1 : 0.45)
                 } else {
-                    Button(L.s("ws_models")) { model.models() }
+                    Button(L.s("ws_models")) { model.openModelsPage(recordingId: nil) }
                         .buttonStyle(VSButtonStyle(size: 17, minHeight: 46, horizontal: 22))
                 }
             }
@@ -212,8 +244,8 @@ struct WorkspaceView: View {
     // MARK: Pages
 
     @ViewBuilder private func content(width: CGFloat) -> some View {
-        if subPage != 0 {
-            SettingsPages(model: model, workspace: self, legal: $legal).page(subPage)
+        if model.subPage != 0 {
+            SettingsPages(model: model).page(model.subPage)
         } else {
             switch model.tab {
             case 0: HomePage(model: model, openPage: openPage)
@@ -255,6 +287,8 @@ struct WorkspaceView: View {
         let size = max(1, Self.recordDiameter * growth)
         let lit = model.recording || (model.transcript != nil && !model.recording && model.playback)
         let listen = model.transcript != nil && !model.recording
+        let canPlay = !listen || (model.transcript?.hasAudio ?? false)
+        let recordEnabled = model.tab == 1 && (model.recording || (!model.busy && canPlay))
         return DockGlassContainer(spacing: Self.liveGap) {
           ZStack {
             dock(width: dockWidth).frame(width: dockWidth).offset(x: -shift)
@@ -271,7 +305,8 @@ struct WorkspaceView: View {
             }
             .buttonStyle(PillPressStyle())
             .frame(width: barWidth, alignment: .trailing)
-            .disabled(!(model.tab == 1 && (model.recording || !model.busy)))
+            .disabled(!recordEnabled)
+            .opacity(listen && !canPlay ? 0.45 : 1)
             .accessibilityHidden(model.tab != 1)
             .accessibilityLabel(L.s(model.recording ? "ws_stop_recording" : listen ? (model.playback ? "ws_stop" : "ws_listen") : "ws_start_recording"))
             }

@@ -2,62 +2,69 @@ import AVFoundation
 import SwiftUI
 import UIKit
 
-struct DialogAction: Identifiable {
-    let id = UUID()
-    let title: String
-    var action: () -> Void = { }
-}
-
-/// MaterialAlertDialogBuilder equivalent.
-struct MDialog: Identifiable {
-    let id = UUID()
-    var title: String
-    var message: String? = nil
-    var items: [DialogAction] = []
-    var neutral: DialogAction? = nil
-    var buttons: [DialogAction] = []
-    var cancelable = true
-}
-
-struct WorkspaceProgress {
-    var title: String
-    var text: String
-    var fraction: Double?
-    var cancelling = false
-}
-
-/// Port of RecordingsActivity: recording with live transcription, import, playback and processing.
+/// Port of RecordingsActivity: recording with live transcription, import, playback, processing, and cloud sync.
 @MainActor
 final class WorkspaceModel: NSObject, ObservableObject {
     /// Process-wide serial ownership: a second native job never starts over the first.
     private static var speechWorkerRunning = false
 
-    let owner: String
     @Published var userName: String
     @Published var avatarUrl: String?
+    @Published private(set) var local: Bool
     @Published private(set) var entries: [Recording] = []
     @Published private(set) var recording = false
     @Published private(set) var elapsedMs: Int64 = 0
     @Published private(set) var busy = false
     @Published private(set) var modelsReady = false
     @Published private(set) var modelStatus = ""
+    @Published private(set) var modelTotalText = ""
+    @Published private(set) var modelRemainingText = ""
+    @Published private(set) var modelPartial = false
+    @Published private(set) var modelDownloading = false
+    @Published private(set) var modelCancelling = false
+    @Published private(set) var modelDownloadPercent = 0
+    @Published private(set) var modelDownloadDetail = ""
+    @Published private(set) var modelNotice = ""
+    @Published private(set) var modelNoticeError = false
     @Published private(set) var playback = false
     /// Recording shown in the Live chat (live or opened from the library).
     @Published private(set) var transcript: Recording?
     @Published private(set) var liveStatus = ""
     @Published var tab = 0
-    @Published var dialog: MDialog?
-    @Published var progress: WorkspaceProgress?
+    @Published var subPage: Int = {
+        #if DEBUG
+        return UserDefaults.standard.integer(forKey: "VSPage")
+        #else
+        return 0
+        #endif
+    }()
+    @Published var bannerTitle = ""
+    @Published var bannerMessage = ""
+    @Published private(set) var exportTitle = ""
+    @Published private(set) var exportBody = ""
+    @Published private(set) var exportStatus = ""
+    @Published private(set) var exportStatusError = false
     @Published var exportPayload: ExportPayload?
     @Published var shareText: String?
-    var onSignOut: () -> Void = { }
+    @Published private(set) var accountStatus = ""
+    @Published private(set) var accountStatusError = false
+
+    var onConfirmSignOut: () -> Void = {}
+    var onOpenLogin: () -> Void = {}
 
     private let store: RecordingStore
     private let speechModels: SpeechModels
+    private let cloudSync = CloudSync()
+    private var syncUserId: String?
+    private var syncToken: String?
+    private var subParent = 0
+    private var pendingRecordingId: String?
     private var recorder: PcmRecorder?
     private var active: Recording?
     private var live: LiveTranscriber?
     private var liveFailed = false
+    private var liveSpeakerFailed = false
+    private var lastAutosaveMs: Int64 = 0
     private var meter: Timer?
     private var player: AVAudioPlayer?
     private var playingId: String?
@@ -73,32 +80,138 @@ final class WorkspaceModel: NSObject, ObservableObject {
         let text: String
     }
 
-    let local: Bool
-    /// Local mode: leave the device workspace for the registration screen.
-    var onSignIn: () -> Void = {}
-
-    init(owner: String, displayName: String, avatarUrl: String?, local: Bool) throws {
-        self.owner = owner
+    init(displayName: String, avatarUrl: String?, local: Bool, userId: String? = nil, token: String? = nil) throws {
         self.local = local
         userName = displayName.trimmingCharacters(in: .whitespaces)
         self.avatarUrl = avatarUrl
-        store = try RecordingStore(owner: owner, local: local)
+        syncUserId = local ? nil : userId
+        syncToken = local ? nil : token
+        store = try RecordingStore()
         speechModels = try SpeechModels()
         super.init()
         entries = Self.speechWorkerRunning ? store.list() : store.recoverInterrupted()
         refreshModels()
     }
 
-    var displayName: String { userName.isEmpty ? L.s("ws_account") : userName }
+    var displayName: String {
+        if local { return L.s("op_local_account") }
+        return userName.isEmpty ? L.s("ws_account") : userName
+    }
     var isBusy: Bool { busy }
+    var isWorkspaceBusy: Bool { busy || recording }
 
-    func refreshModels() {
-        modelsReady = speechModels.ready
-        modelStatus = speechModels.storageSummary
+    // MARK: Account & Sync
+
+    func setAccount(displayName: String, avatarUrl: String?, local: Bool, userId: String? = nil, token: String? = nil) {
+        self.local = local
+        userName = displayName.trimmingCharacters(in: .whitespaces)
+        self.avatarUrl = avatarUrl
+        syncUserId = local ? nil : userId
+        syncToken = local ? nil : token
+        if local {
+            cloudSync.cancel()
+        } else {
+            triggerSync()
+        }
+    }
+
+    func triggerSync() {
+        guard !local, let userId = syncUserId, !userId.isEmpty, let token = syncToken, !token.isEmpty else { return }
+        cloudSync.syncAsync(store: store, userId: userId, token: token) { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.entries = self.store.list()
+            }
+        }
+    }
+
+    func cancelSync() {
+        cloudSync.cancel()
+    }
+
+    // MARK: Banner & Sub-page Navigation
+
+    func showBanner(_ title: String, _ text: String) {
+        bannerTitle = title
+        bannerMessage = text
+    }
+
+    func dismissBanner() {
+        bannerTitle = ""
+        bannerMessage = ""
     }
 
     func message(_ title: String, _ text: String) {
-        dialog = MDialog(title: title, message: text, buttons: [DialogAction(title: L.s("op_ok"))])
+        showBanner(title, text)
+    }
+
+    func openPage(_ value: Int) {
+        if subPage == value { return }
+        subParent = subPage
+        withAnimation(AppTheme.shared.motion ? .easeOut(duration: 0.22) : nil) { subPage = value }
+    }
+
+    func closePage() {
+        let target = subParent
+        subParent = 0
+        withAnimation(AppTheme.shared.motion ? .easeOut(duration: 0.22) : nil) { subPage = target }
+    }
+
+    func resetPages(animated: Bool = false) {
+        subParent = 0
+        if animated {
+            withAnimation(AppTheme.shared.motion ? .easeOut(duration: 0.22) : nil) { subPage = 0 }
+        } else {
+            subPage = 0
+        }
+    }
+
+    func openModelsPage(recordingId: String? = nil) {
+        pendingRecordingId = recordingId
+        if !modelDownloading {
+            modelNotice = ""
+            modelNoticeError = false
+        }
+        refreshModels()
+        openPage(SettingsPages.models)
+    }
+
+    func openExportPage(title: String, body: String) {
+        let trimmed = title.trimmingCharacters(in: .whitespaces)
+        exportTitle = trimmed.isEmpty ? L.s("op_new_recording") : trimmed
+        exportBody = body
+        exportStatus = ""
+        exportStatusError = false
+        openPage(SettingsPages.export)
+    }
+
+    func openAccountPage() {
+        accountStatus = ""
+        accountStatusError = false
+        openPage(SettingsPages.account)
+    }
+
+    func triggerAccountConfirm() {
+        if working || importing || recorder != nil {
+            accountStatus = L.s("op_account_wait")
+            accountStatusError = true
+            return
+        }
+        if local {
+            onOpenLogin()
+        } else {
+            onConfirmSignOut()
+        }
+    }
+
+    func refreshModels() {
+        let total = speechModels.totalBytes
+        let remaining = speechModels.remainingBytes
+        modelsReady = speechModels.ready
+        modelStatus = speechModels.storageSummary
+        modelTotalText = SpeechModels.mb(total)
+        modelRemainingText = SpeechModels.mb(remaining)
+        modelPartial = remaining < total && remaining > 0
     }
 
     private func setBusy(_ value: Bool) { busy = value }
@@ -124,17 +237,22 @@ final class WorkspaceModel: NSObject, ObservableObject {
 
     private func startRecording() {
         guard recorder == nil else { return }
-        if !speechModels.ready { models(); return }
+        if !speechModels.ready { openModelsPage(recordingId: nil); return }
         if Self.speechWorkerRunning { message(L.s("op_models_busy"), L.s("op_wait_processing")); return }
         var entry = store.create(title: L.s("op_new_recording"), extension: ".wav")
         entry.status = "recording"
+        lastAutosaveMs = 0
+        guard let audioURL = entry.audioURL else {
+            message(L.s("op_microphone_unavailable"), L.s("op_check_microphone"))
+            return
+        }
         let capture = PcmRecorder()
         do {
             try store.save(entry)
-            try capture.start(entry.audioURL)
+            try capture.start(audioURL)
         } catch {
             _ = try? capture.stop()
-            try? FileManager.default.removeItem(at: entry.audioURL)
+            try? FileManager.default.removeItem(at: audioURL)
             try? FileManager.default.removeItem(at: store.directory.appendingPathComponent(entry.id + ".json"))
             message(L.s("op_microphone_unavailable"), L.s("op_check_microphone"))
             return
@@ -154,25 +272,41 @@ final class WorkspaceModel: NSObject, ObservableObject {
     private func tick() {
         guard let recorder else { return }
         if !recorder.isRecording { finishRecording(); return }
-        elapsedMs = recorder.elapsedMs
+        let elapsed = recorder.elapsedMs
+        if var current = active, elapsed - lastAutosaveMs >= 5000 {
+            if let shown = transcript, shown.id == current.id {
+                current.segments = shown.segments
+                current.speakerCount = shown.speakerCount
+            }
+            current.durationMs = elapsed
+            active = current
+            lastAutosaveMs = elapsed
+            try? store.save(current)
+        }
+        elapsedMs = elapsed
     }
 
     private func startLive(_ start: Recording, capture: PcmRecorder) {
+        guard let audioURL = start.audioURL else { return }
         liveFailed = false
-        let session = LiveTranscriber(audio: start.audioURL, available: { capture.samplesAvailable })
+        liveSpeakerFailed = false
+        let session = LiveTranscriber(audio: audioURL, available: { capture.samplesAvailable })
         live = session
         showLive(start, status: L.s("op_live_loading"))
         cancelRequested = false
         let models = speechModels.directory, store = store
         Self.speechWorkerRunning = true
         job = Task.detached(priority: .userInitiated) { [weak self] in
-            var speakerFailed = false
             do {
                 try await session.runLive(models: models) { update in
                     Task { @MainActor in
                         guard let self, self.live === session, var entry = self.transcript, entry.id == start.id else { return }
-                        entry.segments = update.segments; entry.speakerCount = update.speakers
-                        speakerFailed = update.speakerFailed
+                        entry.segments = update.segments
+                        entry.speakerCount = update.speakers
+                        entry.durationMs = max(entry.durationMs, capture.elapsedMs)
+                        self.lastAutosaveMs = entry.durationMs
+                        if self.active?.id == start.id { self.active = entry }
+                        self.liveSpeakerFailed = update.speakerFailed
                         do { try store.save(entry) } catch { self.liveFailed = true }
                         self.showLive(entry, status: update.speakerFailed ? L.s("op_live_text_only")
                                       : self.recorder != nil ? L.s("op_live_running") : L.s("op_live_remaining"))
@@ -183,12 +317,17 @@ final class WorkspaceModel: NSObject, ObservableObject {
                     Self.speechWorkerRunning = false
                     self.live = nil; self.working = false
                     var entry = self.store.list().first { $0.id == start.id } ?? self.transcript ?? start
-                    if let shown = self.transcript, shown.id == start.id { entry.segments = shown.segments; entry.speakerCount = shown.speakerCount }
+                    if let shown = self.transcript, shown.id == start.id {
+                        entry.segments = shown.segments
+                        entry.speakerCount = shown.speakerCount
+                        entry.durationMs = max(entry.durationMs, shown.durationMs)
+                    }
                     entry.status = self.liveFailed || self.cancelRequested ? "failed" : entry.segments.isEmpty ? "no_speech"
-                        : speakerFailed || entry.speakerCount == 0 ? "speaker_error" : "completed"
+                        : self.liveSpeakerFailed || entry.speakerCount == 0 ? "speaker_error" : "completed"
                     do { try self.store.save(entry) } catch { self.message(L.s("op_text_save_error"), L.s("op_text_save_detail")) }
                     self.entries = self.store.list(); self.setBusy(false)
                     self.showTranscript(entry)
+                    self.triggerSync()
                     if entry.hasCompleteText && self.speechModels.ready { self.processRecording(entry, speakerSource: entry.segments) }
                 }
             } catch {
@@ -213,7 +352,11 @@ final class WorkspaceModel: NSObject, ObservableObject {
         guard let recorder, var saved = active else { return }
         do {
             saved.durationMs = try recorder.stop()
-            if let shown = transcript, shown.id == saved.id { saved.segments = shown.segments; saved.speakerCount = shown.speakerCount }
+            lastAutosaveMs = saved.durationMs
+            if let shown = transcript, shown.id == saved.id {
+                saved.segments = shown.segments
+                saved.speakerCount = shown.speakerCount
+            }
             saved.status = live != nil ? "processing" : liveFailed ? "failed" : "saved"
             try store.save(saved)
             entries = store.list()
@@ -247,7 +390,7 @@ final class WorkspaceModel: NSObject, ObservableObject {
         transcript = nil; liveStatus = ""
     }
 
-    // MARK: Import / export
+    // MARK: Import / Export
 
     func importAudio(_ result: Result<URL, Error>) {
         guard case .success(let url) = result, recorder == nil, !importing, !working else { return }
@@ -256,18 +399,26 @@ final class WorkspaceModel: NSObject, ObservableObject {
         let fallback = L.s("op_imported_recording")
         Task.detached {
             var entry = store.create(title: fallback, extension: ".audio")
+            guard var targetURL = entry.audioURL else {
+                await MainActor.run {
+                    self.importing = false; self.setBusy(false)
+                    self.message(L.s("op_import_error"), L.s("op_import_error_detail"))
+                }
+                return
+            }
             do {
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 entry.title = url.lastPathComponent
                 let ext = url.pathExtension.lowercased()
                 if ext.range(of: "^[a-z0-9]{1,5}$", options: .regularExpression) != nil {
-                    entry.audioURL = entry.audioURL.deletingPathExtension().appendingPathExtension(ext)
+                    targetURL = targetURL.deletingPathExtension().appendingPathExtension(ext)
+                    entry.audioURL = targetURL
                 }
                 let input = try FileHandle(forReadingFrom: url)
                 defer { try? input.close() }
-                FileManager.default.createFile(atPath: entry.audioURL.path, contents: nil)
-                let output = try FileHandle(forWritingTo: entry.audioURL)
+                FileManager.default.createFile(atPath: targetURL.path, contents: nil)
+                let output = try FileHandle(forWritingTo: targetURL)
                 defer { try? output.close() }
                 var total = 0
                 while let chunk = try input.read(upToCount: 65536), !chunk.isEmpty {
@@ -275,7 +426,7 @@ final class WorkspaceModel: NSObject, ObservableObject {
                     if total > 256 * 1024 * 1024 || Task.isCancelled { throw VoiceSpaceError("Audio too large") }
                     try output.write(contentsOf: chunk)
                 }
-                let duration = try await AVURLAsset(url: entry.audioURL).load(.duration)
+                let duration = try await AVURLAsset(url: targetURL).load(.duration)
                 entry.durationMs = Int64(duration.seconds * 1000)
                 guard duration.seconds.isFinite, entry.durationMs > 0, entry.durationMs <= 3_600_000 else { throw VoiceSpaceError("Unsupported duration") }
                 try store.save(entry)
@@ -286,7 +437,7 @@ final class WorkspaceModel: NSObject, ObservableObject {
                     self.transcribe(entry.id)
                 }
             } catch {
-                try? FileManager.default.removeItem(at: entry.audioURL)
+                try? FileManager.default.removeItem(at: targetURL)
                 await MainActor.run {
                     self.importing = false; self.setBusy(false)
                     self.message(L.s("op_import_error"), L.s("op_import_error_detail"))
@@ -295,37 +446,30 @@ final class WorkspaceModel: NSObject, ObservableObject {
         }
     }
 
-    func exportChat(title: String, text: String) {
-        let name = title.trimmingCharacters(in: .whitespaces).isEmpty ? L.s("op_new_recording") : title.trimmingCharacters(in: .whitespaces)
-        dialog = MDialog(title: L.s("op_export_title"), items: [
-            DialogAction(title: L.s("op_export_share")) { self.shareText = text },
-            DialogAction(title: L.s("op_export_file")) {
-                self.exportPayload = ExportPayload(name: name.replacingOccurrences(of: "[\\\\/:*?\"<>|]", with: "_", options: .regularExpression), text: text)
-            },
-        ], buttons: [DialogAction(title: L.s("op_cancel"))])
+    func triggerExportShare() {
+        shareText = exportBody
     }
 
-    // MARK: Account
-
-    func signOut() {
-        if working || importing || recorder != nil { message(L.s("op_operation_active"), L.s("op_account_wait")); return }
-        if local {
-            dialog = MDialog(title: L.s("op_sign_in_title"), message: L.s("op_sign_in_detail"),
-                             buttons: [DialogAction(title: L.s("op_cancel")), DialogAction(title: L.s("op_sign_in")) { self.onSignIn() }])
-            return
-        }
-        dialog = MDialog(title: L.s("op_sign_out_title"), message: L.s("op_sign_out_detail"),
-                         buttons: [DialogAction(title: L.s("op_cancel")), DialogAction(title: L.s("op_sign_out")) { self.onSignOut() }])
+    func triggerExportFile() {
+        let name = exportTitle.trimmingCharacters(in: .whitespaces)
+        let sanitized = (name.isEmpty ? L.s("op_new_recording") : name)
+            .replacingOccurrences(of: "[\\\\/:*?\"<>|]", with: "_", options: .regularExpression)
+        exportPayload = ExportPayload(name: sanitized, text: exportBody)
     }
 
-    // MARK: Library and playback
+    func setExportStatus(_ status: String, error: Bool) {
+        exportStatus = status
+        exportStatusError = error
+    }
+
+    // MARK: Library and Playback
 
     func openRecording(_ id: String) {
         guard recorder == nil else { return }
         releasePlayer()
         guard let entry = store.list().first(where: { $0.id == id }) else { return }
         showTranscript(entry)
-        let pending = entry.segments.isEmpty ? entry.status != "no_speech" && entry.durationMs > 0 : entry.status == "speaker_error"
+        let pending = entry.hasAudio && (entry.segments.isEmpty ? entry.status != "no_speech" && entry.durationMs > 0 : entry.status == "speaker_error")
         if pending && !working && !importing && speechModels.ready {
             processRecording(entry, speakerSource: entry.hasCompleteText ? entry.segments : nil)
         }
@@ -337,10 +481,14 @@ final class WorkspaceModel: NSObject, ObservableObject {
         guard recorder == nil, let entry = store.list().first(where: { $0.id == id }) else { return }
         if player != nil && playingId == id && positionMs == 0 { releasePlayer(); return }
         releasePlayer()
+        guard entry.hasAudio, let audioURL = entry.audioURL else {
+            message(L.s("op_playback_error"), L.s("op_audio_unsupported"))
+            return
+        }
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
             try AVAudioSession.sharedInstance().setActive(true)
-            let player = try AVAudioPlayer(contentsOf: entry.audioURL)
+            let player = try AVAudioPlayer(contentsOf: audioURL)
             player.delegate = self
             player.currentTime = Double(max(0, min(positionMs, entry.durationMs))) / 1000
             guard player.play() else { throw VoiceSpaceError("play") }
@@ -363,7 +511,8 @@ final class WorkspaceModel: NSObject, ObservableObject {
     }
 
     private func processRecording(_ selected: Recording, speakerSource: [Segment]?) {
-        guard speechModels.ready else { offerDownload(selected.id); return }
+        guard selected.hasAudio else { return }
+        guard speechModels.ready else { openModelsPage(recordingId: selected.id); return }
         var preview = selected
         var entry = selected
         working = true; cancelRequested = false; releasePlayer(); setBusy(true)
@@ -386,7 +535,10 @@ final class WorkspaceModel: NSObject, ObservableObject {
                         ? "completed" : selected.status
                 } else {
                     entry.status = "processing"; try store.save(entry)
+                    var partialEntry = entry
                     try await TranscriptionPipeline.process(&entry, models: models, cache: cache, progress: report) { segments in
+                        partialEntry.segments = segments
+                        try? store.save(partialEntry)
                         Task { @MainActor in
                             guard let self, !self.cancelRequested else { return }
                             preview.segments = segments
@@ -402,7 +554,8 @@ final class WorkspaceModel: NSObject, ObservableObject {
                 await MainActor.run { [entry] in
                     guard let self else { return }
                     Self.speechWorkerRunning = false
-                    self.closeProgress(); self.entries = updated; self.setBusy(false); self.showTranscript(entry)
+                    self.finishJob(); self.entries = updated; self.setBusy(false); self.showTranscript(entry)
+                    self.triggerSync()
                 }
             } catch {
                 if speakerSource != nil || !selected.segments.isEmpty { entry.segments = selected.segments; entry.speakerCount = selected.speakerCount }
@@ -412,7 +565,7 @@ final class WorkspaceModel: NSObject, ObservableObject {
                     guard let self else { return }
                     Self.speechWorkerRunning = false
                     let cancelled = self.cancelRequested
-                    self.closeProgress(); self.setBusy(false)
+                    self.finishJob(); self.setBusy(false)
                     self.entries = self.store.list(); self.showTranscript(entry)
                     if speakerSource == nil {
                         self.message(L.s(cancelled ? "op_transcription_cancelled" : "op_transcription_incomplete"),
@@ -423,34 +576,22 @@ final class WorkspaceModel: NSObject, ObservableObject {
         }
     }
 
-    // MARK: Models
+    // MARK: Models Download
 
-    func models() {
-        if recorder != nil || working || importing { return }
-        if speechModels.ready {
-            dialog = MDialog(title: L.s("op_models_ready"), items: [
-                DialogAction(title: L.s("op_about_models")) { self.message(L.s("op_on_device"), L.s("op_models_detail")) },
-                DialogAction(title: L.s("op_verify_files")) { if !self.working && !self.importing { self.downloadModels(nil) } },
-                DialogAction(title: L.s("op_licenses")) { self.showLicenses() },
-            ], buttons: [DialogAction(title: L.s("op_close"))])
-            return
-        }
-        offerDownload(nil)
-    }
-
-    private func offerDownload(_ recordingId: String?) {
-        let remaining = speechModels.remainingBytes, total = speechModels.totalBytes
-        dialog = MDialog(title: L.s("op_enable_transcription"), message: L.s("op_download_detail", SpeechModels.mb(remaining)),
-                         neutral: DialogAction(title: L.s("op_licenses")) { self.showLicenses() },
-                         buttons: [DialogAction(title: L.s("op_later")),
-                                   DialogAction(title: remaining < total ? L.s("op_resume_download") : L.s("op_download_size", SpeechModels.mb(total))) {
-                                       self.downloadModels(recordingId)
-                                   }])
-    }
-
-    private func downloadModels(_ recordingId: String?) {
-        showProgress(L.s("op_downloading_models"), L.s("op_connecting"))
-        progress?.fraction = 0
+    func startModelDownload() {
+        guard recorder == nil, !working, !importing else { return }
+        let recordingId = pendingRecordingId
+        working = true
+        cancelRequested = false
+        releasePlayer()
+        setBusy(true)
+        modelDownloading = true
+        modelCancelling = false
+        modelDownloadPercent = 0
+        modelDownloadDetail = L.s("op_connecting")
+        modelNotice = ""
+        modelNoticeError = false
+        beginBackgroundTime()
         let models = speechModels
         job = Task.detached(priority: .userInitiated) { [weak self] in
             var last = Date.distantPast
@@ -459,44 +600,58 @@ final class WorkspaceModel: NSObject, ObservableObject {
                     let now = Date()
                     guard now.timeIntervalSince(last) > 0.25 || completed == total else { return }
                     last = now
-                    Task { @MainActor in
-                        guard let self, self.progress?.cancelling == false else { return }
-                        self.progress?.text = L.s("op_download_progress", completed / 1_000_000, total / 1_000_000, completed * 100 / total)
-                        self.progress?.fraction = Double(completed) / Double(total)
+                    let pct = Int(completed * 100 / max(Int64(1), total))
+                    Task { @MainActor [weak self] in
+                        guard let self, !self.cancelRequested else { return }
+                        self.modelDownloadPercent = max(0, min(100, pct))
+                        self.modelDownloadDetail = L.s("op_download_progress", completed / 1_000_000, total / 1_000_000, pct)
                     }
                 }
                 await MainActor.run {
                     guard let self else { return }
-                    self.closeProgress(); self.setBusy(false); self.refreshModels()
-                    if let recordingId { self.transcribe(recordingId) }
-                    else { self.message(L.s("op_models_downloaded"), L.s("op_models_downloaded_detail")) }
+                    self.finishJob()
+                    self.setBusy(false)
+                    self.modelDownloading = false
+                    self.modelCancelling = false
+                    self.modelDownloadPercent = 100
+                    self.modelDownloadDetail = ""
+                    self.refreshModels()
+                    self.modelNotice = L.s("op_models_downloaded_detail")
+                    self.modelNoticeError = false
+                    self.pendingRecordingId = nil
+                    if let recordingId {
+                        self.resetPages(animated: false)
+                        self.transcribe(recordingId)
+                    }
                 }
             } catch {
                 await MainActor.run {
                     guard let self else { return }
                     let cancelled = self.cancelRequested
-                    self.closeProgress(); self.setBusy(false); self.refreshModels()
-                    self.message(L.s(cancelled ? "op_download_paused" : "op_download_incomplete"),
-                                 cancelled ? L.s("op_download_resume_detail") : (error as? VoiceSpaceError)?.message ?? L.s("op_download_error"))
+                    self.finishJob()
+                    self.setBusy(false)
+                    self.modelDownloading = false
+                    self.modelCancelling = false
+                    self.modelDownloadPercent = self.speechModels.ready ? 100 : 0
+                    self.modelDownloadDetail = ""
+                    self.refreshModels()
+                    self.modelNotice = cancelled
+                        ? L.s("op_download_resume_detail")
+                        : ((error as? VoiceSpaceError)?.message ?? L.s("op_download_error"))
+                    self.modelNoticeError = !cancelled
                 }
             }
         }
     }
 
-    func showLicenses() {
-        let names = ["gigaam-MIT", "nemotron-OpenMDW-1.1", "onnxruntime-MIT", "Apache-2.0"]
-        let texts = names.compactMap { Bundle.main.url(forResource: $0, withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) } }
-        if texts.count == names.count { message(L.s("op_model_licenses"), texts.joined(separator: "\n\n")) }
-        else { message(L.s("op_licenses"), "GigaAM: MIT · github.com/salute-developers/GigaAM\nNemotron: OpenMDW-1.1 · openmdw.ai/license/1-1/\nONNX Runtime: MIT · github.com/microsoft/onnxruntime") }
+    func cancelModelDownload() {
+        guard working else { return }
+        cancelJob()
+        modelCancelling = true
+        modelDownloadDetail = L.s("op_cancelling")
     }
 
-    // MARK: Progress
-
-    private func showProgress(_ title: String, _ text: String) {
-        working = true; cancelRequested = false; releasePlayer(); setBusy(true)
-        progress = WorkspaceProgress(title: title, text: text)
-        beginBackgroundTime()
-    }
+    // MARK: Background & Job Lifecycle
 
     private func beginBackgroundTime() {
         if background == .invalid {
@@ -508,20 +663,33 @@ final class WorkspaceModel: NSObject, ObservableObject {
 
     func cancelJob() {
         cancelRequested = true
-        if progress != nil { progress?.cancelling = true; progress?.text = L.s("op_cancelling") }
+        if modelDownloading {
+            modelCancelling = true
+            modelDownloadDetail = L.s("op_cancelling")
+        }
         job?.cancel()
     }
 
-    private func closeProgress() {
+    private func finishJob() {
         working = false
-        progress = nil
         job = nil
         if background != .invalid { UIApplication.shared.endBackgroundTask(background); background = .invalid }
     }
 
-    /// Android onPause: recording stops unless background recording is enabled.
+    /// Android onPause/onStop: stop recording unless background recording is enabled; save duration when continuing in background.
     func sceneBackgrounded() {
-        if recorder != nil && !BackgroundRecording.enabled { finishRecording() }
+        if recorder != nil && !BackgroundRecording.enabled {
+            finishRecording()
+        } else if let recorder, var current = active {
+            if let shown = transcript, shown.id == current.id {
+                current.segments = shown.segments
+                current.speakerCount = shown.speakerCount
+            }
+            current.durationMs = recorder.elapsedMs
+            active = current
+            lastAutosaveMs = current.durationMs
+            try? store.save(current)
+        }
         releasePlayer()
     }
 }

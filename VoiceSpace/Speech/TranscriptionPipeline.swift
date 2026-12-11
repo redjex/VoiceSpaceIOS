@@ -8,7 +8,7 @@ enum TranscriptionPipeline {
         let scratch = try PcmChunks(cache: cache)
         defer { scratch.close() }
         let feed = PcmChunks.Feed()
-        let source = entry.audioURL
+        guard let source = entry.audioURL else { throw VoiceSpaceError("No audio file") }
         // Decoding only has to stay ahead of recognition, so the model loads and the first chunk starts meanwhile.
         let decoder = Task.detached(priority: .userInitiated) {
             do { try AudioDecoder.decode(source, to: scratch.url, feed: feed); feed.finish(nil) } catch { feed.finish(error) }
@@ -85,7 +85,7 @@ enum RecordedSpeakers {
 
     static func apply(_ entry: inout Recording, source: [Segment], models: URL, cache: URL,
                       progress: @escaping (String) -> Void) async throws -> Bool {
-        let audio = entry.audioURL
+        guard let audio = entry.audioURL else { throw VoiceSpaceError("No audio file") }
         let diarizer = try NemotronDiarizer(modelDirectory: models)
         defer { diarizer.close() }
         let turns: [NemotronDiarizer.Turn] = try await withTaskCancellationHandler {

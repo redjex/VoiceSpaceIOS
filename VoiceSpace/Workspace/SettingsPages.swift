@@ -1,22 +1,34 @@
 import SwiftUI
 
 /// In-app pages behind the Settings and Home menu rows (Android SettingsPages).
+@MainActor
 struct SettingsPages {
-    static let costs = 1, support = 2, appearance = 3, privacy = 4, faq = 5, background = 6
-    @ObservedObject var model: WorkspaceModel
-    let workspace: WorkspaceView
-    @Binding var legal: Bool
+    static let costs = 1, support = 2, appearance = 3, privacy = 4, faq = 5, background = 6,
+               models = 7, legal = 8, export = 9, account = 10
+
+    let model: WorkspaceModel
     private var theme: AppTheme { AppTheme.shared }
 
-    init(model: WorkspaceModel, workspace: WorkspaceView, legal: Binding<Bool>) {
-        self.model = model; self.workspace = workspace; _legal = legal
+    private var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3"
     }
 
     func header(_ which: Int) -> some View {
-        let title = which == Self.costs ? "ws_api_costs" : which == Self.support ? "ws_support" : which == Self.appearance ? "ws_appearance"
-            : which == Self.privacy ? "ws_privacy" : which == Self.background ? "ws_background" : "ws_faq_title"
+        let title: String
+        switch which {
+        case Self.costs: title = "ws_api_costs"
+        case Self.support: title = "ws_support"
+        case Self.appearance: title = "ws_appearance"
+        case Self.privacy: title = "ws_privacy"
+        case Self.background: title = "ws_background"
+        case Self.models: title = "ws_models"
+        case Self.legal: title = "set_legal_title"
+        case Self.export: title = "op_export_title"
+        case Self.account: title = model.local ? "op_sign_in_title" : "ws_account"
+        default: title = "ws_faq_title"
+        }
         return HStack(spacing: 0) {
-            Button { workspace.closePage() } label: {
+            Button { model.closePage() } label: {
                 Icon(name: "settings_ic_back", tint: theme.INK).padding(.leading, 10).padding(.trailing, 12).padding(.vertical, 11)
                     .frame(width: 46, height: 46).background(Circle().fill(theme.SURFACE)).contentShape(Circle())
             }
@@ -35,6 +47,10 @@ struct SettingsPages {
             case Self.appearance: AppearancePage()
             case Self.privacy: privacy
             case Self.background: BackgroundPage()
+            case Self.models: modelsPage
+            case Self.legal: LegalPage()
+            case Self.export: exportPage
+            case Self.account: accountPage
             default: faq
             }
         }
@@ -62,37 +78,41 @@ struct SettingsPages {
         Group {
             section("set_support_help", first: true)
             card {
-                item(icon("settings_ic_download"), L.s("set_support_models"), L.s("set_models_download_sub", L.s("ws_models")), action: { model.models() })
+                item(icon("settings_ic_download"), L.s("set_support_models"), L.s("set_models_download_sub", L.s("ws_models")),
+                     action: { model.openModelsPage(recordingId: nil) })
                 CardDivider()
                 item(icon("settings_ic_cancel"), L.s("set_support_cancel"), L.s("set_support_cancel_sub", L.s("ws_cancel_processing")))
                 CardDivider()
-                item(icon("figma_crown", inset: 6), L.s("ws_faq_title"), L.s("set_support_guide_sub"), action: { workspace.openPage(Self.faq) })
+                item(icon("figma_crown", inset: 6), L.s("ws_faq_title"), L.s("set_support_guide_sub"), action: { model.openPage(Self.faq) })
             }
             section("set_support_contact")
             card { item(icon("figma_support", inset: 10, available: false), L.s("set_support_request"), nil, available: false) }
             section("set_about")
             card {
-                item(icon("settings_ic_file"), L.s("op_licenses"), L.s("set_legal_sub"), action: { legal = true })
+                item(icon("settings_ic_file"), L.s("op_licenses"), L.s("set_legal_sub"), action: { model.openPage(Self.legal) })
                 CardDivider()
-                item(icon("settings_ic_info"), L.s("set_version"), Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.2")
+                item(icon("settings_ic_info"), L.s("set_version"), appVersion)
             }
         }
     }
 
     private var privacy: some View {
         Group {
-            note("set_privacy_note_title", "set_privacy_note_body")
-            section("set_privacy_how", first: false)
+            section("set_privacy_how", first: true)
             card {
-                item(icon("settings_ic_device"), L.s("set_on_device"), L.s("set_privacy_local_sub"))
+                item(icon("settings_ic_device"), L.s("set_on_device"), nil)
                 CardDivider()
-                item(icon("settings_ic_download"), L.s("set_privacy_network"), L.s("set_privacy_network_sub"))
+                item(icon("settings_ic_download"), L.s("set_privacy_network"), nil)
             }
             section("set_privacy_remember")
             card {
-                item(icon("settings_ic_trash"), L.s("set_privacy_delete"), L.s("set_privacy_delete_sub"))
+                item(icon("settings_ic_trash"), L.s("set_privacy_delete"), nil)
                 CardDivider()
-                item(icon("settings_ic_lock"), L.s("set_privacy_access"), L.s("set_privacy_access_sub"))
+                item(icon("settings_ic_lock"), L.s("set_privacy_access"), nil)
+            }
+            section("set_about")
+            card {
+                item(icon("settings_ic_file"), L.s("set_legal_title"), nil, action: { model.openPage(Self.legal) })
             }
         }
     }
@@ -101,7 +121,7 @@ struct SettingsPages {
         Group {
             section("set_faq_steps", first: true)
             card {
-                step(1, L.s("set_faq_step1"), L.s("set_models_download_sub", L.s("ws_models"))) { model.models() }
+                step(1, L.s("set_faq_step1"), L.s("set_models_download_sub", L.s("ws_models"))) { model.openModelsPage(recordingId: nil) }
                 CardDivider()
                 step(2, L.s("set_faq_step2"), L.s("set_faq_step2_sub", L.s("ws_try"), L.s("ws_live_chat")), nil)
                 CardDivider()
@@ -118,8 +138,176 @@ struct SettingsPages {
         }
     }
 
+    private var modelsPage: some View {
+        let ready = model.modelsReady
+        let downloading = model.modelDownloading
+        let cancelling = model.modelCancelling
+        let busy = model.isWorkspaceBusy
+        return Group {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 0) {
+                    icon(ready ? "settings_ic_check" : "settings_ic_download", inset: 13)
+                    VStack(alignment: .leading, spacing: 0) {
+                        WText(L.s(downloading ? "op_downloading_models" : ready ? "op_models_ready" : "op_enable_transcription"),
+                              size: 20, bold: true, color: theme.INK)
+                            .accessibilityAddTraits(.isHeader)
+                        if !model.modelStatus.isEmpty {
+                            WText(model.modelStatus, size: 14, bold: false, color: theme.MUTED).padding(.top, 3)
+                        }
+                    }
+                    .padding(.leading, 16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                Text(ready ? L.s("op_models_detail") : L.s("op_download_detail", model.modelRemainingText))
+                    .font(theme.font(15, bold: false))
+                    .foregroundStyle(theme.MUTED)
+                    .lineSpacing(15 * theme.scale * 0.18)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 14)
+
+                if downloading {
+                    GeometryReader { proxy in
+                        let fraction = CGFloat(max(0, min(100, model.modelDownloadPercent))) / 100
+                        ZStack(alignment: .leading) {
+                            RoundedRectangle(cornerRadius: 4).fill(theme.OFF)
+                            if fraction > 0 {
+                                RoundedRectangle(cornerRadius: 4).fill(theme.ACCENT)
+                                    .frame(width: proxy.size.width * fraction)
+                            }
+                        }
+                    }
+                    .frame(height: 8)
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                    .padding(.top, 16)
+
+                    WText(cancelling ? L.s("op_cancelling") : model.modelDownloadDetail, size: 14, bold: false, color: theme.MUTED)
+                        .padding(.top, 10)
+
+                    Button(L.s("op_cancel_operation")) { model.cancelModelDownload() }
+                        .buttonStyle(VSButtonStyle(primary: false, size: 17, minHeight: 56, fill: theme.OFF, foreground: theme.INK, wide: true, keepsColorWhenDisabled: true))
+                        .disabled(cancelling).opacity(cancelling ? 0.45 : 1)
+                        .padding(.top, 14)
+                } else {
+                    let label = ready ? L.s("op_verify_files")
+                        : model.modelPartial ? L.s("op_resume_download")
+                        : L.s("op_download_size", model.modelTotalText)
+                    Button(label) { model.startModelDownload() }
+                        .buttonStyle(VSButtonStyle(primary: !ready, size: 18, minHeight: 60,
+                                                   fill: ready ? theme.OFF : theme.ACCENT,
+                                                   foreground: ready ? theme.INK : theme.ON,
+                                                   wide: true, keepsColorWhenDisabled: true))
+                        .disabled(busy).opacity(busy ? 0.45 : 1)
+                        .padding(.top, 16)
+                    if busy {
+                        WText(L.s("op_wait_processing"), size: 14, bold: false, color: theme.MUTED)
+                            .padding(.horizontal, 4).padding(.top, 10)
+                    }
+                }
+
+                if !model.modelNotice.isEmpty && !downloading {
+                    Text(model.modelNotice)
+                        .font(theme.font(14, bold: false))
+                        .foregroundStyle(model.modelNoticeError ? Color(hex: 0xFFFF453A) : theme.ACCENT)
+                        .lineSpacing(14 * theme.scale * 0.18)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 4).padding(.top, 12)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 16)
+            .background(RoundedRectangle(cornerRadius: 40).fill(theme.SURFACE))
+            .padding(.bottom, 10)
+
+            section("op_about_models")
+            card {
+                item(icon("settings_ic_device"), L.s("op_on_device"), L.s("set_costs_on_device_sub"))
+                CardDivider()
+                item(icon("settings_ic_file"), L.s("op_licenses"), L.s("set_legal_sub"), action: { model.openPage(Self.legal) })
+            }
+        }
+    }
+
+    private var exportPage: some View {
+        let title = model.exportTitle.isEmpty ? L.s("op_new_recording") : model.exportTitle
+        return Group {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 0) {
+                    icon("ic_lucide_upload", inset: 13)
+                    VStack(alignment: .leading, spacing: 0) {
+                        WText(title, size: 20, bold: true, color: theme.INK).accessibilityAddTraits(.isHeader)
+                        WText(L.s("op_export_title"), size: 14, bold: false, color: theme.MUTED).padding(.top, 3)
+                    }
+                    .padding(.leading, 16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20).padding(.vertical, 18)
+            .background(RoundedRectangle(cornerRadius: 40).fill(theme.SURFACE))
+            .padding(.bottom, 10)
+
+            card {
+                item(icon("ic_lucide_upload"), L.s("op_export_share"), L.s("ws_export_share_sub"), action: { model.triggerExportShare() })
+                CardDivider()
+                item(icon("settings_ic_file"), L.s("op_export_file"), L.s("ws_export_file_sub"), action: { model.triggerExportFile() })
+            }
+
+            if !model.exportStatus.isEmpty {
+                WText(model.exportStatus, size: 14, bold: false, color: model.exportStatusError ? Color(hex: 0xFFFF453A) : theme.ACCENT)
+                    .padding(.horizontal, 20).padding(.top, 6)
+            }
+        }
+    }
+
+    private var accountPage: some View {
+        let local = model.local
+        let busy = model.isWorkspaceBusy
+        let status = busy ? L.s("op_account_wait") : model.accountStatus
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 0) {
+                AvatarView(name: model.displayName, url: model.avatarUrl).frame(width: 50, height: 50)
+                WText(model.displayName, size: 20, bold: true, color: theme.INK)
+                    .padding(.leading, 14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityAddTraits(.isHeader)
+            }
+
+            Text(L.s(local ? "op_sign_in_detail" : "op_sign_out_detail"))
+                .font(theme.font(15, bold: false))
+                .foregroundStyle(theme.MUTED)
+                .lineSpacing(15 * theme.scale * 0.20)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 14)
+
+            Button(L.s(local ? "op_sign_in" : "ws_sign_out")) { model.triggerAccountConfirm() }
+                .buttonStyle(VSButtonStyle(primary: local, size: 19, minHeight: 60,
+                                           fill: local ? theme.ACCENT : Color(hex: 0xFFFF453A),
+                                           foreground: theme.ON, wide: true, keepsColorWhenDisabled: true))
+                .disabled(busy).opacity(busy ? 0.45 : 1)
+                .padding(.top, 18)
+
+            Button(L.s("op_cancel")) { model.closePage() }
+                .buttonStyle(VSButtonStyle(primary: false, size: 17, minHeight: 54, fill: theme.OFF, foreground: theme.INK, wide: true))
+                .padding(.top, 8)
+
+            if !status.isEmpty {
+                Text(status)
+                    .font(theme.font(14, bold: false))
+                    .foregroundStyle(busy || model.accountStatusError ? Color(hex: 0xFFFF453A) : theme.MUTED)
+                    .lineSpacing(14 * theme.scale * 0.18)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4).padding(.top, 12)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 20).padding(.vertical, 18)
+        .background(RoundedRectangle(cornerRadius: 40).fill(theme.SURFACE))
+    }
+
     private var modelsRow: some View {
-        item(icon("settings_ic_download"), L.s("set_models_row"), L.s("set_models_row_sub", L.s("ws_models")), action: { model.models() })
+        item(icon("settings_ic_download"), L.s("set_models_row"), L.s("set_models_row_sub", L.s("ws_models")),
+             action: { model.openModelsPage(recordingId: nil) })
     }
 
     // MARK: Building blocks
@@ -371,48 +559,117 @@ struct AppearancePage: View {
     }
 }
 
-/// Bottom sheet with the app notice, data handling and bundled licence texts.
-struct LegalSheet: View {
-    @ObservedObject var theme = AppTheme.shared
-    private static let files = ["gigaam-MIT", "nemotron-OpenMDW-1.1", "onnxruntime-MIT", "Apache-2.0", "roboto-OFL"]
+/// Compact in-app Legal screen: 5 expandable title-only buttons (all collapsed by default).
+@MainActor
+struct LegalPage: View {
+    private static let licenseFiles = ["gigaam-MIT", "nemotron-OpenMDW-1.1", "onnxruntime-MIT",
+                                       "Apache-2.0", "lucide", "3dicons-CC0", "fluent-emoji", "roboto-OFL"]
 
-    var body: some View {
-        VStack(spacing: 0) {
-            Capsule().fill(theme.STROKE).frame(width: 40, height: 4).padding(.top, 10)
-            WText(L.s("set_legal_title"), size: 22, bold: true, color: theme.INK)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 12)
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: 10) {
-                    card("set_legal_app_title", [L.s("set_legal_app_1", Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.2"),
-                                                 L.s("set_legal_app_2"), L.s("set_legal_app_3")])
-                    card("set_legal_data_title", (1...6).map { L.s("set_legal_data_\($0)") })
-                    card("set_legal_models_title", (1...4).map { L.s("set_legal_models_\($0)") })
-                    card("set_legal_parts_title", [L.s("set_legal_parts_1")])
-                    let texts = Self.files.compactMap { Bundle.main.url(forResource: $0, withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) } }
-                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    if !texts.isEmpty { card("set_legal_texts_title", [texts.joined(separator: "\n\n———\n\n")], size: 12, selectable: true) }
-                }
-                .padding(.horizontal, 17).padding(.top, 2).padding(.bottom, 40)
-            }
-        }
-        .background(theme.BG)
-        .presentationDetents([.fraction(0.78)])
-        .presentationCornerRadius(32)
-        .presentationDragIndicator(.hidden)
-        .preferredColorScheme(theme.light ? .light : .dark)
+    @ObservedObject var theme = AppTheme.shared
+    @State private var expanded: Set<Int> = {
+        #if DEBUG
+        let initial = UserDefaults.standard.integer(forKey: "VSLegalOpen")
+        return (1...5).contains(initial) ? [initial - 1] : []
+        #else
+        return []
+        #endif
+    }()
+    @State private var cachedLicenses: String?
+
+    private var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3"
     }
 
-    private func card(_ title: String, _ paragraphs: [String], size: CGFloat = 15, selectable: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            WText(L.s(title), size: 17, bold: true, color: theme.INK).accessibilityAddTraits(.isHeader)
-            ForEach(Array(paragraphs.enumerated()), id: \.offset) { _, text in
-                let view = Text(text).font(theme.font(size, bold: false)).foregroundStyle(theme.MUTED).lineSpacing(size * 0.18)
-                    .fixedSize(horizontal: false, vertical: true)
-                if selectable { view.textSelection(.enabled) } else { view }
+    var body: some View {
+        SettingsCard {
+            row(0, icon: "settings_ic_info", titleKey: "set_legal_app_title")
+            CardDivider()
+            row(1, icon: "settings_ic_lock", titleKey: "set_legal_data_title")
+            CardDivider()
+            row(2, icon: "settings_ic_device", titleKey: "set_legal_models_title")
+            CardDivider()
+            row(3, icon: "settings_ic_sparkle", titleKey: "set_legal_parts_title")
+            CardDivider()
+            row(4, icon: "settings_ic_file", titleKey: "set_legal_texts_title")
+        }
+        .padding(.bottom, 10)
+        .onAppear {
+            if expanded.contains(4) && cachedLicenses == nil {
+                cachedLicenses = Self.loadLicenses()
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 18)
-        .background(RoundedRectangle(cornerRadius: 28).fill(theme.SURFACE))
+    }
+
+    @ViewBuilder
+    private func row(_ index: Int, icon: String, titleKey: String) -> some View {
+        let isExpanded = expanded.contains(index)
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                if !isExpanded && index == 4 && cachedLicenses == nil {
+                    cachedLicenses = Self.loadLicenses()
+                }
+                withAnimation(theme.motion ? .easeOut(duration: 0.2) : nil) {
+                    if isExpanded { expanded.remove(index) } else { expanded.insert(index) }
+                }
+            } label: {
+                HStack(spacing: 0) {
+                    Badge(image: icon, inset: 13, fill: theme.ACCENT, tint: .white)
+                        .frame(width: 50, height: 50)
+                    WText(L.s(titleKey), size: 17, bold: true, color: theme.INK)
+                        .padding(.leading, 22).padding(.trailing, 4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Chevron()
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                }
+                .padding(.leading, 20).padding(.trailing, 14).padding(.vertical, 7)
+                .frame(minHeight: 74)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(RowPressStyle())
+
+            if isExpanded {
+                let textSize: CGFloat = index == 4 ? 12 : 15
+                let selectable = index == 4
+                let items = paragraphs(for: index)
+                if !items.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(Array(items.enumerated()), id: \.offset) { _, text in
+                            let bodyText = Text(text)
+                                .font(theme.font(textSize, bold: false))
+                                .foregroundStyle(theme.MUTED)
+                                .lineSpacing(textSize * theme.scale * 0.18)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if selectable { bodyText.textSelection(.enabled) } else { bodyText }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20).padding(.top, 2).padding(.bottom, 16)
+                    .transition(.opacity)
+                }
+            }
+        }
+    }
+
+    private func paragraphs(for index: Int) -> [String] {
+        switch index {
+        case 0: return [L.s("set_legal_app_1", appVersion), L.s("set_legal_app_2"), L.s("set_legal_app_3")]
+        case 1: return (1...6).map { L.s("set_legal_data_\($0)") }
+        case 2: return (1...4).map { L.s("set_legal_models_\($0)") }
+        case 3: return [L.s("set_legal_parts_1")]
+        case 4:
+            let text = cachedLicenses ?? Self.loadLicenses()
+            return text.isEmpty ? [] : [text]
+        default: return []
+        }
+    }
+
+    private static func loadLicenses() -> String {
+        licenseFiles.compactMap { name -> String? in
+            let url = Bundle.main.url(forResource: name, withExtension: "txt")
+                ?? Bundle.main.url(forResource: name, withExtension: "txt", subdirectory: "Licenses")
+            return url.flatMap { try? String(contentsOf: $0, encoding: .utf8) }?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        .joined(separator: "\n\n———\n\n")
     }
 }

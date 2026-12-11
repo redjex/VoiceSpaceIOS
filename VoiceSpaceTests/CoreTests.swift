@@ -22,6 +22,11 @@ final class CoreTests: XCTestCase {
         try client.save(AuthState(requestId: "r", verifier: "v", expires: 5))
         try client.save(AuthState(token: "t"))
         XCTAssertEqual(try client.load(), AuthState(token: "t"))
+        let user = AuthUser(id: "u1", name: "Alice", avatarUrl: "https://example.com/a.png")
+        try client.save(AuthState(token: "t", user: user))
+        let loaded = try client.load()
+        XCTAssertEqual(loaded, AuthState(token: "t", user: user))
+        XCTAssertEqual(loaded.user, user)
         client.clear()
         XCTAssertEqual(try client.load(), AuthState())
     }
@@ -40,9 +45,11 @@ final class CoreTests: XCTestCase {
     }
 
     func testStoreRoundTripSkipsDamagedRecords() throws {
-        let store = try RecordingStore(owner: "user", local: true, root: temp)
+        let store = try RecordingStore(root: temp)
+        XCTAssertEqual(store.directory.lastPathComponent, "local")
         var entry = store.create(title: "Запись", extension: ".wav")
-        try Data(count: 10).write(to: entry.audioURL)
+        let audioURL = try XCTUnwrap(entry.audioURL)
+        try Data(count: 10).write(to: audioURL)
         entry.segments = [Segment(startMs: 0, endMs: 500, speaker: "1", text: "привет")]
         entry.status = "recording"
         try store.save(entry)
@@ -50,9 +57,119 @@ final class CoreTests: XCTestCase {
         let listed = store.list()
         XCTAssertEqual(listed.count, 1)
         XCTAssertEqual(listed[0].segments, entry.segments)
+        XCTAssertTrue(listed[0].hasAudio)
         store.recoverInterrupted()
         XCTAssertEqual(store.list()[0].status, "failed") // no PCM payload beyond the header
-        XCTAssertNotEqual(try RecordingStore(owner: "other", local: true, root: temp).directory, store.directory)
+    }
+
+    func testMigrateLegacyPreservesExistingAndRemovesEmptyDirs() throws {
+        let root = temp.appendingPathComponent("recordings", isDirectory: true)
+        let target = root.appendingPathComponent("local", isDirectory: true)
+        let legacy = root.appendingPathComponent("deadbeef", isDirectory: true)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
+        try Data("old-a".utf8).write(to: legacy.appendingPathComponent("a.json"))
+        try Data("wav-a".utf8).write(to: legacy.appendingPathComponent("a.wav"))
+        try Data("old-shared".utf8).write(to: legacy.appendingPathComponent("shared.json"))
+        try Data("new-shared".utf8).write(to: target.appendingPathComponent("shared.json"))
+
+        RecordingStore.migrateLegacy(root: root, target: target)
+
+        XCTAssertEqual(try String(contentsOf: target.appendingPathComponent("a.json"), encoding: .utf8), "old-a")
+        XCTAssertEqual(try String(contentsOf: target.appendingPathComponent("a.wav"), encoding: .utf8), "wav-a")
+        XCTAssertEqual(try String(contentsOf: target.appendingPathComponent("shared.json"), encoding: .utf8), "new-shared")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: legacy.appendingPathComponent("shared.json").path))
+
+        let emptyRoot = temp.appendingPathComponent("recordings-empty", isDirectory: true)
+        let emptyTarget = emptyRoot.appendingPathComponent("local", isDirectory: true)
+        let emptyLegacy = emptyRoot.appendingPathComponent("cafebabe", isDirectory: true)
+        try FileManager.default.createDirectory(at: emptyTarget, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: emptyLegacy, withIntermediateDirectories: true)
+        try Data("data".utf8).write(to: emptyLegacy.appendingPathComponent("b.json"))
+
+        RecordingStore.migrateLegacy(root: emptyRoot, target: emptyTarget)
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: emptyTarget.appendingPathComponent("b.json").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: emptyLegacy.path))
+    }
+
+    func testSaveSyncedAndClaimOwner() throws {
+        let store = try RecordingStore(root: temp)
+        let syncedId = UUID().uuidString.lowercased()
+        let segs = [Segment(startMs: 0, endMs: 1000, speaker: "1", text: "облако")]
+
+        // Audio-less synced chat with segments is accepted.
+        let remote = Recording(
+            id: syncedId, title: "Cloud", audioURL: nil, status: "completed",
+            ownerId: "user-1", createdAt: 1000, updatedAt: 2000, durationMs: 1000, speakerCount: 1, segments: segs
+        )
+        XCTAssertTrue(try store.saveSynced(remote))
+        let fetched = try XCTUnwrap(store.list().first(where: { $0.id == syncedId }))
+        XCTAssertNil(fetched.audioURL)
+        XCTAssertFalse(fetched.hasAudio)
+        XCTAssertEqual(fetched.ownerId, "user-1")
+        XCTAssertEqual(fetched.updatedAt, 2000)
+
+        // Older or equal updatedAt is rejected.
+        let older = Recording(
+            id: syncedId, title: "Old", audioURL: nil, status: "completed",
+            ownerId: "user-1", createdAt: 1000, updatedAt: 2000, durationMs: 1000, speakerCount: 1, segments: segs
+        )
+        XCTAssertFalse(try store.saveSynced(older))
+
+        // Invalid UUID and empty-segment audio-less record are rejected.
+        XCTAssertFalse(try store.saveSynced(Recording(
+            id: "not-a-uuid", title: "Bad", audioURL: nil, status: "completed",
+            createdAt: 1000, updatedAt: 3000, segments: segs
+        )))
+        XCTAssertFalse(try store.saveSynced(Recording(
+            id: UUID().uuidString.lowercased(), title: "Empty", audioURL: nil, status: "completed",
+            createdAt: 1000, updatedAt: 3000, segments: []
+        )))
+
+        // Newer remote update preserves local audioURL on an existing local recording.
+        var local = store.create(title: "Local", extension: ".wav")
+        let localAudio = try XCTUnwrap(local.audioURL)
+        try Data(count: 64).write(to: localAudio)
+        local.status = "completed"
+        local.segments = [Segment(startMs: 0, endMs: 500, speaker: "1", text: "v1")]
+        try store.save(local)
+        let savedLocal = try XCTUnwrap(store.list().first(where: { $0.id == local.id }))
+
+        // claimOwner sets ownerId only when empty, without changing updatedAt.
+        store.claimOwner(id: local.id, ownerId: "user-1")
+        store.claimOwner(id: local.id, ownerId: "user-2")
+        let claimed = try XCTUnwrap(store.list().first(where: { $0.id == local.id }))
+        XCTAssertEqual(claimed.ownerId, "user-1")
+        XCTAssertEqual(claimed.updatedAt, savedLocal.updatedAt)
+
+        // Newer remote update preserves localAudio.
+        let remoteUpdate = Recording(
+            id: local.id, title: "Updated", audioURL: nil, status: "completed",
+            ownerId: "user-1", createdAt: savedLocal.createdAt, updatedAt: savedLocal.updatedAt + 5000,
+            durationMs: 1000, speakerCount: 1, segments: segs
+        )
+        XCTAssertTrue(try store.saveSynced(remoteUpdate))
+        let afterUpdate = try XCTUnwrap(store.list().first(where: { $0.id == local.id }))
+        XCTAssertEqual(afterUpdate.title, "Updated")
+        XCTAssertEqual(afterUpdate.audioURL, localAudio)
+        XCTAssertTrue(afterUpdate.hasAudio)
+
+        // Active recording/processing entries are never overwritten by sync.
+        for activeStatus in ["recording", "processing"] {
+            var active = store.create(title: activeStatus, extension: ".wav")
+            try Data(count: 64).write(to: try XCTUnwrap(active.audioURL))
+            active.status = activeStatus
+            active.segments = segs
+            try store.save(active)
+            let savedActive = try XCTUnwrap(store.list().first(where: { $0.id == active.id }))
+            let incoming = Recording(
+                id: active.id, title: "Overwrite", audioURL: nil, status: "completed",
+                ownerId: "user-1", createdAt: savedActive.createdAt, updatedAt: savedActive.updatedAt + 10000,
+                segments: segs
+            )
+            XCTAssertFalse(try store.saveSynced(incoming))
+        }
     }
 
     func testResamplerProducesSixteenKilohertz() throws {

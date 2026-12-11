@@ -15,6 +15,7 @@ final class PcmRecorder {
     private var handle: FileHandle?
     private var target: URL?
     private var samples: Int64 = 0
+    private var lastHeaderSamples: Int64 = 0
     private var level: Float = 0
     private var running = false
     private var failure: Error?
@@ -41,7 +42,7 @@ final class PcmRecorder {
                                        attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
         let file = try FileHandle(forWritingTo: url)
         try file.seekToEnd()
-        lock.withLock { handle = file; target = url; samples = 0; level = 0; failure = nil; running = true }
+        lock.withLock { handle = file; target = url; samples = 0; lastHeaderSamples = 0; level = 0; failure = nil; running = true }
         input.installTap(onBus: 0, bufferSize: 4096, format: source) { [weak self] buffer, _ in
             self?.consume(buffer, converter: converter, format: output)
         }
@@ -83,6 +84,13 @@ final class PcmRecorder {
             try handle.write(contentsOf: Data(bytes: data, count: count * 2))
             samples += Int64(count)
             level = Float(peak) / 32768
+            if samples - lastHeaderSamples >= 16000 * 5 {
+                let position = UInt64(44 + samples * 2)
+                try handle.seek(toOffset: 0)
+                try handle.write(contentsOf: Self.header(samples * 2))
+                try handle.seek(toOffset: position)
+                lastHeaderSamples = samples
+            }
             if samples >= Self.maxSamples { running = false }
         } catch {
             failure = error

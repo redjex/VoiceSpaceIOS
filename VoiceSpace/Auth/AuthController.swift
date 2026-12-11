@@ -2,7 +2,7 @@ import AuthenticationServices
 import Foundation
 import UIKit
 
-/// Browser OIDC coordinator; a session is accepted only after a successful server /me.
+/// Browser OIDC coordinator; local session opens immediately, server sync runs in background.
 @MainActor
 final class AuthController: NSObject, ObservableObject {
     @Published private(set) var busy = false
@@ -21,8 +21,55 @@ final class AuthController: NSObject, ObservableObject {
 
     var configured: Bool { client.configured }
 
+    nonisolated static func loadLocal(_ client: AuthClient) -> AuthState {
+        do { return try client.load() }
+        catch { client.clear(); return AuthState() }
+    }
+
+    nonisolated static func hasPendingAuth(_ state: AuthState) -> Bool {
+        state.requestId != nil && (state.expires ?? 0) > Int64(Date().timeIntervalSince1970 * 1000)
+    }
+
+    nonisolated static func hasToken(_ state: AuthState) -> Bool {
+        !(state.token ?? "").isEmpty
+    }
+
+    nonisolated static func cachedUser(_ state: AuthState) -> AuthUser? {
+        state.user
+    }
+
     func resume() { resumed = true; restore() }
     func pause() { resumed = false; poll?.cancel(); poll = nil }
+
+    func syncInBackground() {
+        guard configured else { return }
+        let version = generation
+        let client = client
+        Task.detached {
+            var state = Self.loadLocal(client)
+            guard Self.hasToken(state), let token = state.token else { return }
+            do {
+                let me = try await client.request("/me", body: nil, token: token)
+                guard let signed = AuthUser(json: me["user"]) else { return }
+                state.user = signed
+                try? client.save(state)
+                await MainActor.run {
+                    guard version == self.generation else { return }
+                    self.waiting = false
+                    self.user = signed
+                    self.signedOut = false
+                }
+            } catch let error as AuthError where error.code == "unauthorized" {
+                client.clear()
+                await MainActor.run {
+                    guard version == self.generation else { return }
+                    self.markSignedOut()
+                }
+            } catch {
+                // Offline or transient failure: keep local session.
+            }
+        }
+    }
 
     private func execute(_ work: @escaping () async throws -> (() -> Void)) {
         guard !running else { return }
@@ -54,6 +101,7 @@ final class AuthController: NSObject, ObservableObject {
         waiting = false
         running = false
         busy = false
+        error = nil
         execute { [client] in
             let verifier = AuthClient.random()
             let response = try await client.request("/auth/start", body: ["provider": provider, "challenge": AuthClient.challenge(verifier)])
@@ -68,7 +116,12 @@ final class AuthController: NSObject, ObservableObject {
     /// A failed network request must not discard a browser approval or an existing session.
     func retry(_ provider: String) {
         let state = (try? client.load()) ?? AuthState()
-        if state.requestId != nil || state.token != nil { restore() } else { begin(provider) }
+        if state.requestId != nil || state.token != nil {
+            resumed = true
+            restore()
+        } else {
+            begin(provider)
+        }
     }
 
     func restore() {
@@ -91,16 +144,20 @@ final class AuthController: NSObject, ObservableObject {
                     return { self.scheduleWaiting() }
                 }
                 state = AuthState(token: token)
-                try client.save(state)
                 // Identity comes from a successful server exchange (no extra /me round trip).
                 if let exchanged = AuthUser(json: result["user"]) {
+                    state.user = exchanged
+                    try client.save(state)
                     return { self.waiting = false; self.user = exchanged; self.signedOut = false }
                 }
+                try client.save(state)
             }
             guard let token = state.token else { return { self.markSignedOut() } }
             do {
                 let me = try await client.request("/me", body: nil, token: token)
                 guard let signed = AuthUser(json: me["user"]) else { throw AuthError("invalid_response") }
+                state.user = signed
+                try client.save(state)
                 return { self.waiting = false; self.user = signed; self.signedOut = false }
             } catch let error as AuthError {
                 if error.code == "unauthorized" { client.clear() }
@@ -123,36 +180,71 @@ final class AuthController: NSObject, ObservableObject {
     private func markSignedOut() { waiting = false; user = nil; signedOut = true }
 
     func cancel() {
-        // Serial: the queued clear wins even if an exchange is in progress.
+        // Clear locally before network cleanup so a fresh begin() cannot be clobbered.
         generation += 1
         poll?.cancel(); poll = nil
         browserOpen = false
+        running = false
         let client = client
-        Task.detached {
-            // Local cancellation must work offline; server requests expire.
-            if let state = try? client.load() {
+        let configured = configured
+        let state = try? client.load()
+        client.clear()
+        if configured, let state {
+            Task.detached {
+                // Local cancellation must work offline; server requests expire.
                 if let requestId = state.requestId, let verifier = state.verifier {
                     _ = try? await client.request("/auth/cancel", body: ["requestId": requestId, "verifier": verifier])
                 }
                 if let token = state.token { _ = try? await client.request("/auth/logout", body: [:], token: token) }
             }
-            client.clear()
         }
         busy = false
         markSignedOut()
     }
 
     func logout() {
-        execute { [client] in
-            let state = try client.load()
-            if let token = state.token {
-                do { _ = try await client.request("/auth/logout", body: [:], token: token) }
-                catch let error as AuthError where error.code == "unauthorized" { }
+        generation += 1
+        let version = generation
+        poll?.cancel(); poll = nil
+        waiting = false
+        running = false
+        busy = false
+        signedOut = false
+        let client = client
+        let configured = configured
+        Task.detached {
+            do {
+                defer { client.clear() }
+                if configured, let state = try? client.load(), let token = state.token, !token.isEmpty {
+                    _ = try? await client.request("/auth/logout", body: [:], token: token)
+                }
             }
-            client.clear()
-            return { self.markSignedOut() }
+            await MainActor.run {
+                guard version == self.generation else { return }
+                self.markSignedOut()
+            }
         }
     }
+
+    #if DEBUG
+    func applyDebugState(_ state: String) {
+        switch state {
+        case "waiting":
+            error = nil
+            busy = false
+            waiting = true
+        case "error":
+            waiting = false
+            busy = false
+            error = "network_error"
+        case "unavailable":
+            waiting = false
+            busy = false
+            error = "provider_not_configured"
+        default: break
+        }
+    }
+    #endif
 
     private func openBrowser(_ value: String) {
         guard let url = URL(string: value), url.scheme == "https",

@@ -79,6 +79,13 @@ struct HomePage: View {
     let openPage: (Int) -> Void
 
     var body: some View {
+        let downloadAction = !model.recording && !model.modelsReady
+        let enabled = downloadAction || model.recording || !model.busy
+        let label = model.recording ? L.s("ws_stop_recording")
+            : downloadAction ? (model.modelDownloading ? L.s("ws_downloading_progress", model.modelDownloadPercent)
+                                : model.modelPartial ? L.s("op_resume_download")
+                                : L.s("ws_download_models_action"))
+            : L.s("ws_try")
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 Image("figma_world_map").resizable().scaledToFit().padding(.top, 12).padding(.bottom, 13)
@@ -87,11 +94,13 @@ struct HomePage: View {
                     WText(L.s("ws_transcription"), size: 20, bold: true, color: theme.INK)
                     WText(L.s("ws_transcription_description"), size: 15, bold: false, color: theme.MUTED)
                         .fixedSize(horizontal: false, vertical: true).padding(.top, 3)
-                    Button(L.s(model.recording ? "ws_stop_recording" : "ws_try")) { model.record() }
-                        .buttonStyle(VSButtonStyle(size: 20, minHeight: 60, wide: true))
-                        .disabled(!(model.recording || !model.busy)).opacity(model.recording || !model.busy ? 1 : 0.45)
-                        .padding(.top, 15)
-                        .accessibilityLabel(L.s(model.recording ? "ws_save_recording" : "ws_start_recording"))
+                    Button(label) {
+                        if downloadAction { model.openModelsPage(recordingId: nil) } else { model.record() }
+                    }
+                    .buttonStyle(VSButtonStyle(size: 20, minHeight: 60, wide: true))
+                    .disabled(!enabled).opacity(enabled ? 1 : 0.45)
+                    .padding(.top, 15)
+                    .accessibilityLabel(downloadAction ? label : L.s(model.recording ? "ws_save_recording" : "ws_start_recording"))
                 }
                 .padding(.horizontal, 12).padding(.top, 7).padding(.bottom, 10)
             }
@@ -138,7 +147,7 @@ struct LivePage: View {
                     if !segment.text.trimmingCharacters(in: .whitespaces).isEmpty { bubble(segment) }
                 }
                 if !model.recording && !model.busy && !transcript.exportText.isEmpty {
-                    Button { model.exportChat(title: transcript.title, text: transcript.exportHeader + transcript.exportText) } label: {
+                    Button { model.openExportPage(title: transcript.title, body: transcript.exportHeader + transcript.exportText) } label: {
                         HStack(spacing: 8) { Icon(name: "ic_lucide_upload", tint: theme.INK).frame(width: 22, height: 22); Text(L.s("ws_export_chat")) }
                     }
                     .buttonStyle(VSButtonStyle(primary: false, wide: true)).padding(.top, 5)
@@ -352,7 +361,7 @@ struct SettingsPage: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.leading, 6).padding(.trailing, 9)
-                Button(L.s("ws_connect_model")) { model.models() }
+                Button(L.s("ws_connect_model")) { model.openModelsPage(recordingId: nil) }
                     .buttonStyle(VSButtonStyle(size: 20, minHeight: 60, wide: true)).padding(.top, 15)
             }
             .padding(.horizontal, 12).padding(.top, 18).padding(.bottom, 10)
@@ -361,6 +370,8 @@ struct SettingsPage: View {
                 row(L.s("ws_api_costs"), image: nil) { openPage(SettingsPages.costs) }
                 CardDivider()
                 row(L.s("ws_support"), image: "figma_support") { openPage(SettingsPages.support) }
+                CardDivider()
+                row(L.s("ws_privacy"), image: "figma_members", inset: 6) { openPage(SettingsPages.privacy) }
             }
             .padding(.top, 10)
             SettingsCard {
@@ -371,22 +382,24 @@ struct SettingsPage: View {
                 languageRow
             }
             .padding(.top, 10)
-            Button(L.s("ws_sign_out")) { model.signOut() }
-                .buttonStyle(VSButtonStyle(primary: false, size: 20, minHeight: 60, fill: Color(hex: 0xFFFF453A), foreground: theme.ON, wide: true))
+            Button(L.s(model.local ? "op_sign_in_title" : "ws_sign_out")) { model.openAccountPage() }
+                .buttonStyle(VSButtonStyle(primary: model.local, size: 20, minHeight: 60,
+                                           fill: model.local ? theme.ACCENT : Color(hex: 0xFFFF453A),
+                                           foreground: theme.ON, wide: true))
                 .padding(.top, 20)
         }
     }
 
-    private func icon(_ image: String?) -> some View {
+    private func icon(_ image: String?, inset: CGFloat = 10) -> some View {
         Group {
-            if let image { Icon(name: image, tint: image.hasPrefix("ic_") ? .white : nil).padding(10) }
+            if let image { Icon(name: image, tint: image.hasPrefix("ic_") ? .white : nil).padding(inset) }
             else { WText(L.s("ws_currency_icon"), size: 32, bold: true, color: theme.ON) }
         }
         .frame(width: 50, height: 50).background(RoundedRectangle(cornerRadius: 25).fill(theme.ACCENT)).accessibilityHidden(true)
     }
 
-    private func row(_ title: String, image: String?, action: @escaping () -> Void) -> some View {
-        SettingsRow(title: title, action: action) { icon(image) } trailing: { Chevron() }
+    private func row(_ title: String, image: String?, inset: CGFloat = 10, action: @escaping () -> Void) -> some View {
+        SettingsRow(title: title, action: action) { icon(image, inset: inset) } trailing: { Chevron() }
     }
 
     private var languageRow: some View {
@@ -401,132 +414,5 @@ struct SettingsPage: View {
             .padding(2).background(RoundedRectangle(cornerRadius: 24).fill(theme.OFF))
         }
         .accessibilityLabel(L.s("ws_change_language") + ", " + L.s(english ? "ws_language_english" : "ws_language_russian"))
-    }
-}
-
-// MARK: Dialogs
-
-/// MaterialAlertDialog (Material 3), measured against the Android build: window 95% of the
-/// screen minus 24dp background insets, 18sp title, 14sp/20 body with 0.25sp tracking and
-/// 48dp text buttons that stack end-aligned (positive, negative, neutral) when they do not fit.
-struct MaterialDialogView: View {
-    @ObservedObject var theme = AppTheme.shared
-    let dialog: MDialog
-    let dismiss: () -> Void
-
-    var body: some View {
-        GeometryReader { root in
-            let width = min(560, (root.size.width * 0.95).rounded() - 48)
-            let large = Self.titleSize(dialog.title, screen: root.size.width) == 24
-            ZStack {
-                Color.black.opacity(0.32).ignoresSafeArea().onTapGesture { if dialog.cancelable { dismiss() } }
-                VStack(alignment: .leading, spacing: 0) {
-                    GreedyText(text: dialog.title, font: Fonts.sansUI(large ? 24 : 18), color: UIColor(theme.INK))
-                        .padding(.horizontal, 24).padding(.top, large ? 21.3 : 20.7)
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 0) {
-                            if let message = dialog.message {
-                                // contentPanel keeps a minimum height, so one- or two-line messages leave extra space.
-                                GreedyText(text: message, font: Fonts.sansUI(14), color: UIColor(theme.MUTED), pitch: 20, kern: 0.25)
-                                    .padding(.horizontal, 24).padding(.top, large ? 15 : 14.6)
-                                    .frame(minHeight: (large ? 15 : 14.6) + 49.9, alignment: .top)
-                            }
-                            ForEach(dialog.items) { item in
-                                Button { dismiss(); item.action() } label: {
-                                    Text(item.title).font(Fonts.sans(16)).foregroundStyle(theme.MUTED)
-                                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).padding(.horizontal, 24).contentShape(Rectangle())
-                                }
-                                .buttonStyle(RowPressStyle())
-                            }
-                        }
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                    buttons(width: width - 48).padding(.horizontal, 24).padding(.bottom, 13.3)
-                }
-                .frame(width: width)
-                .background(RoundedRectangle(cornerRadius: 28).fill(theme.DIALOG))
-                .frame(maxHeight: root.size.height - 160)
-            }
-            .frame(width: root.size.width, height: root.size.height)
-        }
-        .ignoresSafeArea()
-        .accessibilityAddTraits(.isModal)
-    }
-
-    @ViewBuilder private func buttons(width: CGFloat) -> some View {
-        let all = dialog.buttons + (dialog.neutral.map { [$0] } ?? [])
-        let needed = all.reduce(CGFloat(0)) { $0 + Self.buttonWidth($1.title) } + CGFloat(max(0, all.count - 1)) * 8
-        if needed > width {
-            VStack(alignment: .trailing, spacing: 0) {
-                ForEach(dialog.buttons.reversed() + (dialog.neutral.map { [$0] } ?? [])) { button($0) }
-            }
-            .frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 15.4)
-        } else {
-            HStack(spacing: 8) {
-                if let neutral = dialog.neutral { button(neutral) }
-                Spacer(minLength: 0)
-                ForEach(dialog.buttons) { button($0) }
-            }
-            .padding(.top, 15.4)
-        }
-    }
-
-    /// ViewRootImpl first measures WRAP_CONTENT dialogs at config_prefDialogWidth (320dp); a 24sp
-    /// title ellipsized there makes DialogTitle switch to TextAppearance.Medium (18sp, two lines).
-    static func titleSize(_ title: String, screen: CGFloat) -> CGFloat {
-        let width = (title as NSString).size(withAttributes: [.font: Fonts.sansUI(24)]).width
-        return width > min(320, screen) - 96 ? 18 : 24
-    }
-
-    private static func buttonWidth(_ title: String) -> CGFloat {
-        max(48, ceil((title as NSString).size(withAttributes: [.font: Fonts.sansUI(14, medium: true), .kern: 0.1]).width) + 24)
-    }
-
-    private func button(_ action: DialogAction) -> some View {
-        Button { dismiss(); action.action() } label: {
-            Text(action.title).font(Fonts.sans(14, medium: true)).tracking(0.1).foregroundStyle(theme.DIALOG_BUTTON)
-                .padding(.horizontal, 12).frame(minWidth: 48, minHeight: 48).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-/// Progress dialog: title, horizontal bar, status text and the cancel button.
-struct ProgressDialog: View {
-    @ObservedObject var theme = AppTheme.shared
-    let progress: WorkspaceProgress
-    let cancel: () -> Void
-
-    var body: some View {
-        ZStack {
-            Color.black.opacity(0.32).ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 0) {
-                Text(progress.title).font(Fonts.sans(24)).foregroundStyle(theme.INK).padding(.horizontal, 24).padding(.top, 24).padding(.bottom, 16)
-                VStack(alignment: .leading, spacing: 24) {
-                    Group {
-                        if let fraction = progress.fraction, !progress.cancelling {
-                            ProgressView(value: fraction).progressViewStyle(.linear)
-                        } else { ProgressView().progressViewStyle(.linear) }
-                    }
-                    .tint(Color(hex: 0xFF202124)).frame(height: 6)
-                    Text(progress.text).font(Fonts.sans(14)).foregroundStyle(theme.MUTED).fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(24)
-                HStack {
-                    Spacer()
-                    Button(action: cancel) {
-                        Text(L.s("op_cancel_operation")).font(Fonts.sans(14, medium: true))
-                            .foregroundStyle(progress.cancelling ? theme.MUTED : theme.DIALOG_BUTTON)
-                            .padding(.horizontal, 12).frame(minHeight: 40).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain).disabled(progress.cancelling)
-                }
-                .padding(.horizontal, 24).padding(.bottom, 24)
-            }
-            .frame(minWidth: 280, maxWidth: 560)
-            .background(RoundedRectangle(cornerRadius: 28).fill(theme.DIALOG))
-            .padding(.horizontal, 24)
-        }
-        .accessibilityAddTraits(.isModal)
     }
 }

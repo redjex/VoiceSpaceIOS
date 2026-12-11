@@ -64,11 +64,15 @@ struct EntryButtonStyle: ButtonStyle {
     var foreground = Color.white
     var height: CGFloat = 70
     var size: CGFloat = 21
+    var stroke: Color? = nil
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(Fonts.entry(size, weight: 600)).foregroundStyle(foreground)
             .frame(maxWidth: .infinity, minHeight: height)
             .background(Capsule().fill(fill))
+            .overlay {
+                if let stroke { Capsule().strokeBorder(stroke, lineWidth: 1) }
+            }
             .overlay(Capsule().fill(configuration.isPressed ? Color.white.opacity(0.2) : .clear))
             .opacity(enabled ? 1 : 0.65)
             .contentShape(Capsule())
@@ -83,42 +87,6 @@ struct BackSwipe: ViewModifier {
             let dx = value.translation.width, dy = abs(value.translation.height)
             if dx >= 72 && dx > 2 * dy { back() }
         })
-    }
-}
-
-/// android.app.AlertDialog in Theme.Material (dark), accent #3AA8FD.
-struct LegacyDialog: View {
-    let title: String
-    let message: String
-    let buttons: [(String, () -> Void)]
-    var dismiss: (() -> Void)? = nil
-
-    var body: some View {
-        ZStack {
-            Color.black.opacity(0.6).ignoresSafeArea().onTapGesture { dismiss?() }
-            VStack(alignment: .leading, spacing: 0) {
-                Text(title).font(Fonts.sans(20, medium: true)).foregroundStyle(.white)
-                    .padding(.horizontal, 24).padding(.top, 24)
-                Text(message).font(Fonts.sans(16)).foregroundStyle(Color.white.opacity(0.7)).lineSpacing(4)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 24).padding(.top, 20)
-                HStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    ForEach(Array(buttons.enumerated()), id: \.offset) { _, button in
-                        Button(action: button.1) {
-                            Text(button.0.uppercased()).font(Fonts.sans(14, medium: true)).foregroundStyle(Color(hex: 0xFF3AA8FD))
-                                .padding(.horizontal, 8).frame(minWidth: 64, minHeight: 36).contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 12).padding(.top, 16).padding(.bottom, 8)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 2).fill(Color(hex: 0xFF424242)))
-            .padding(.horizontal, 24)
-        }
-        .accessibilityAddTraits(.isModal)
     }
 }
 
@@ -247,13 +215,29 @@ struct OnboardingView: View {
     }
 }
 
-/// MainActivity.showLogin: Registration with Google / Telegram and the start button.
+/// MainActivity.showLogin: Registration with Google / Telegram, inline status, and the start button.
 struct LoginView: View {
     @ObservedObject var auth: AuthController
+    var returnToWorkspace: Bool
+    var signedOutFlow: Bool
+    var initialWaiting: Bool = false
     var editQuestion: (Int) -> Void
+    var onContinueLocal: () -> Void
     @State private var selectedGoogle = false
     @State private var providerSelected = false
-    @State private var choose = false
+    @State private var pendingWaiting: Bool
+
+    init(auth: AuthController, returnToWorkspace: Bool, signedOutFlow: Bool,
+         initialWaiting: Bool = false, editQuestion: @escaping (Int) -> Void,
+         onContinueLocal: @escaping () -> Void) {
+        self.auth = auth
+        self.returnToWorkspace = returnToWorkspace
+        self.signedOutFlow = signedOutFlow
+        self.initialWaiting = initialWaiting
+        self.editQuestion = editQuestion
+        self.onContinueLocal = onContinueLocal
+        self._pendingWaiting = State(initialValue: initialWaiting)
+    }
 
     var body: some View {
         GeometryReader { root in
@@ -266,47 +250,110 @@ struct LoginView: View {
                         EntryBrand(color: Color(hex: 0xFFF3F3F3))
                         EntryText(text: L.s("entry_registration"), size: 38, weight: 600, alignment: .center).frame(maxWidth: .infinity)
                             .padding(.top, 20).accessibilityAddTraits(.isHeader)
-                        VStack(spacing: 7) { provider(google: true); provider(google: false) }
-                            .frame(width: min(343, max(0, root.size.width - 56))).padding(.top, 24)
-                        Color.clear.layoutWeight(1.5, minimum: 28)
-                        EntryDots(current: 2) { if $0 != 2 && !auth.busy { editQuestion($0) } }
-                        Button(L.s("entry_start")) {
-                            if providerSelected { auth.begin(selectedGoogle ? "google" : "telegram") } else { choose = true }
+                        VStack(spacing: 0) {
+                            VStack(spacing: 7) { provider(google: true); provider(google: false) }
+                            statusBox
                         }
-                        .buttonStyle(EntryButtonStyle()).disabled(auth.busy).padding(.top, 8)
+                        .frame(width: min(343, max(0, root.size.width - 56))).padding(.top, 24)
+                        Color.clear.layoutWeight(1.5, minimum: 28)
+                        if !signedOutFlow {
+                            EntryDots(current: 2) { if $0 != 2 && !auth.busy { editQuestion($0) } }
+                        }
+                        Button(L.s("entry_start")) {
+                            pendingWaiting = false
+                            auth.error = nil
+                            if providerSelected {
+                                auth.begin(selectedGoogle ? "google" : "telegram")
+                            } else {
+                                onContinueLocal()
+                            }
+                        }
+                        .buttonStyle(EntryButtonStyle()).disabled(auth.busy).padding(.top, signedOutFlow ? 0 : 8)
                     }
                     .padding(.horizontal, 28).padding(.top, 24).padding(.bottom, 24 + Fonts.androidInset(root.safeAreaInsets.bottom))
                 }
                 .ignoresSafeArea(.container, edges: .bottom)
             }
         }
-        .modifier(BackSwipe { if !auth.busy { editQuestion(1) } })
+        .modifier(BackSwipe {
+            guard !auth.busy, !signedOutFlow else { return }
+            if returnToWorkspace { onContinueLocal() } else { editQuestion(1) }
+        })
         .preferredColorScheme(.dark)
-        .overlay { dialogs }
+        .onChange(of: auth.signedOut) { _, out in
+            if out { pendingWaiting = false }
+        }
+        .onChange(of: auth.error) { _, code in
+            if code != nil { pendingWaiting = false }
+        }
+        .onChange(of: initialWaiting) { _, waiting in
+            if waiting { pendingWaiting = true }
+        }
     }
 
-    @ViewBuilder private var dialogs: some View {
-        if auth.waiting {
-            LegacyDialog(title: L.s("entry_auth_confirmation"), message: L.s("entry_auth_browser_message"),
-                         buttons: [(L.s("entry_cancel"), { auth.cancel() })])
-        } else if choose {
-            LegacyDialog(title: L.s("entry_choose_provider"), message: L.s("entry_choose_provider_message"),
-                         buttons: [(L.s("ok"), { choose = false })], dismiss: { choose = false })
-        } else if let code = auth.error {
-            if code == "provider_not_configured" {
-                LegacyDialog(title: L.s("auth_unavailable_title"), message: L.s(selectedGoogle ? "google_unavailable" : "telegram_unavailable"),
-                             buttons: [(L.s("ok"), { auth.error = nil })], dismiss: { auth.error = nil })
-            } else {
-                LegacyDialog(title: L.s("entry_sign_in_failed"), message: AuthController.message(code),
-                             buttons: [(L.s("entry_close"), { auth.error = nil }),
-                                       (L.s("entry_retry"), { auth.error = nil; auth.retry(selectedGoogle ? "google" : "telegram") })],
-                             dismiss: { auth.error = nil })
+    @ViewBuilder private var statusBox: some View {
+        if let code = auth.error {
+            VStack(spacing: 0) {
+                Text(code == "provider_not_configured" ? L.s("auth_unavailable_title") : L.s("entry_sign_in_failed"))
+                    .font(Fonts.entry(16, weight: 600))
+                    .foregroundStyle(Color(hex: 0xFFFF6B6B))
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                Text(code == "provider_not_configured"
+                     ? L.s(selectedGoogle ? "google_unavailable" : "telegram_unavailable")
+                     : AuthController.message(code))
+                    .font(Fonts.entry(14, weight: 400))
+                    .foregroundStyle(Color(hex: 0xFFB5B5BC))
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(3.5)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 8)
+                    .padding(.top, 6)
+                if code != "provider_not_configured" {
+                    Button(L.s("entry_retry")) {
+                        pendingWaiting = false
+                        auth.error = nil
+                        auth.retry(selectedGoogle ? "google" : "telegram")
+                    }
+                    .buttonStyle(EntryButtonStyle(fill: Color(hex: 0xFF3AA8FD), foreground: .white, height: 52, size: 16))
+                    .padding(.top, 14)
+                }
             }
+            .padding(.top, 18)
+        } else if auth.waiting || pendingWaiting {
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    ProgressView().tint(Color(hex: 0xFF3AA8FD)).scaleEffect(0.8).frame(width: 16, height: 16)
+                    Text(L.s("entry_auth_confirmation"))
+                        .font(Fonts.entry(16, weight: 600))
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                Text(L.s("entry_auth_browser_message"))
+                    .font(Fonts.entry(14, weight: 400))
+                    .foregroundStyle(Color(hex: 0xFFB5B5BC))
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(3.5)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 8)
+                    .padding(.top, 6)
+                Button(L.s("entry_cancel")) {
+                    pendingWaiting = false
+                    auth.cancel()
+                }
+                .buttonStyle(EntryButtonStyle(fill: Color(hex: 0xFF292A2B), foreground: Color(hex: 0xFFF2F2F2),
+                                              height: 52, size: 16, stroke: Color(hex: 0xFF424347)))
+                .padding(.top, 14)
+            }
+            .padding(.top, 18)
         }
     }
 
     private func provider(google: Bool) -> some View {
         Button {
+            pendingWaiting = false
+            auth.error = nil
             selectedGoogle = google; providerSelected = true
             auth.begin(google ? "google" : "telegram")
         } label: {
