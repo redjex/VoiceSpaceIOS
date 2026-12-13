@@ -1,6 +1,6 @@
 # VoiceSpace для iOS
 
-Нативный порт Android-приложения [redjex/VoiceSpace](https://github.com/redjex/VoiceSpace) на SwiftUI (iOS 17+, iPhone).
+Нативный порт Android-приложения [VoiceSpaceAndroid](https://github.com/VoiceSpace/VoiceSpaceAndroid) на SwiftUI (iOS 17+, iPhone).
 Сервер авторизации (`server/` в Android-репозитории) используется без изменений.
 
 ## Что перенесено
